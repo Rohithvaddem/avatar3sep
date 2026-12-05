@@ -433,3 +433,43 @@ body.layout-shell .project-name:has(.project-logo) { border:0; background:transp
 @media(max-width:360px) { body.layout-shell .project-wordmark.project-logo { width:97px; height:22px; } }
 /* Staff Login stays available in Satellite and 3D views. */
 body.layout-shell.immersive-view .dashboard-header > .shell-staff-login:not([hidden]) { display:inline-flex!important; }
+
+/* Keep mobile viewport inside 100dvh and place phone legend at top-left below project tags. */
+html:has(body.layout-shell), body.layout-shell, body.layout-shell .dashboard-container { height:100dvh!important; max-height:100dvh!important; }
+body.layout-shell .main-content, body.layout-shell.immersive-view .main-content { height:100%!important; min-height:0!important; }
+body.layout-shell.immersive-view #mapViewport { height:auto!important; }
+@media(max-width:992px) {
+ body.layout-shell .shell-mobile-actions { height:auto!important; min-height:68px; padding:10px 12px calc(10px + env(safe-area-inset-bottom))!important; box-sizing:border-box; }
+ body.layout-shell .map-viewport { margin-bottom:calc(68px + env(safe-area-inset-bottom))!important; }
+}
+@media(max-width:599px) {
+ body.layout-shell #floatingLegendCard,
+ body.layout-shell.rt-three-active #floatingLegendCard,
+ body.layout-shell #floatingLegendCard.collapsed {
+  top:98px!important;
+  left:12px!important;
+  right:auto!important;
+  bottom:auto!important;
+  width:auto!important;
+  max-width:calc(100vw - 24px)!important;
+  z-index:1100;
+  flex-direction:column!important;
+ }
+ body.layout-shell #floatingLegendCard:not(.collapsed) {
+  position:absolute!important;
+  top:98px!important;
+  left:12px!important;
+  right:auto!important;
+  bottom:auto!important;
+  width:min(240px, calc(100vw - 24px))!important;
+  max-height:calc(100% - 116px)!important;
+  border-radius:20px!important;
+ }
+ body.layout-shell #floatingLegendCard:not(.collapsed) #floatingLegendBody {
+  border-bottom:0!important;
+  border-top:1px solid #E3E8EC;
+  max-height:min(360px, calc(100dvh - 280px));
+ }
+ body.layout-shell #floatingLegendCard.collapsed #floatingLegendToggle i { transform:rotate(180deg)!important; }
+ body.layout-shell #floatingLegendCard:not(.collapsed) #floatingLegendToggle i { transform:none!important; }
+}

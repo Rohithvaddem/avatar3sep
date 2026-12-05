@@ -124,9 +124,10 @@ function setupFacingCompass(small,legend) {
  card.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();selected=[];emit();shrink();}});card.addEventListener('focusin',expand);card.addEventListener('click',expand);
  document.addEventListener('click',e=>{if(!card.contains(e.target))shrink();});
  document.addEventListener('plot-filters-changed',e=>{if(e.detail){selected=e.detail.facings;count=e.detail.count;total=e.detail.total;}render();});
- const place=()=>{const open=!legend.classList.contains('collapsed');card.hidden=small.matches&&open;card.style.bottom=(small.matches?76:legend.getBoundingClientRect().height+36)+'px';};
+ const phone=matchMedia('(max-width:599px)');
+ const place=()=>{const open=!legend.classList.contains('collapsed');card.hidden=small.matches&&!phone.matches&&open;card.style.bottom=(small.matches?12:legend.getBoundingClientRect().height+36)+'px';};
  new MutationObserver(()=>{place();document.dispatchEvent(new Event('map-chrome-resized'));}).observe(legend,{attributes:true,attributeFilter:['class']});
- let legendWidth=0;new ResizeObserver(()=>{place();const width=legend.getBoundingClientRect().width;if(Math.abs(width-legendWidth)>1){legendWidth=width;document.dispatchEvent(new Event('map-chrome-resized'));}}).observe(legend);small.addEventListener('change',()=>{card.classList.remove('expanded');place();});
+ let legendWidth=0;new ResizeObserver(()=>{place();const width=legend.getBoundingClientRect().width;if(Math.abs(width-legendWidth)>1){legendWidth=width;document.dispatchEvent(new Event('map-chrome-resized'));}}).observe(legend);small.addEventListener('change',()=>{card.classList.remove('expanded');place();});phone.addEventListener('change',place);
  document.querySelector('.map-viewport').append(card);place();render();emit();
 }
 
