@@ -367,7 +367,7 @@ function initApp() {
         const layout = {
             avatar1: { image: 'avatar1_map_layout.jpg', height: '647px' },
             avatar2: { image: 'avatar2_digi/map_layout.jpg', height: '646px' },
-            avatar3: { image: 'map_layout-brand.svg', height: '576px' }
+            avatar3: { image: 'avatar3_schematic_layout.jpg', height: '576px' }
         }[currentProject];
         mapContainer.style.width = mapImage.style.width = '1024px';
         mapContainer.style.height = mapImage.style.height = layout.height;
@@ -3859,7 +3859,7 @@ function toggleSatelliteView() {
                 updateStatistics();
             });
         } else {
-            changeLayoutImage('map_layout-brand.svg', '1024px', '576px', '1024px', '576px', () => {
+            changeLayoutImage('avatar3_schematic_layout.jpg', '1024px', '576px', '1024px', '576px', () => {
                 plotData = avatarDataPool.avatar3 || [];
                 applyFilters();
                 updateStatistics();
@@ -4603,7 +4603,7 @@ function setupProjectNavigation() {
             } else if (project === 'avatar2') {
                 changeLayoutImage('avatar2_digi/map_layout.jpg', '1024px', '646px', '1024px', '646px');
             } else if (project === 'avatar3') {
-                changeLayoutImage('map_layout-brand.svg', '1024px', '576px', '1024px', '576px');
+                changeLayoutImage('avatar3_schematic_layout.jpg', '1024px', '576px', '1024px', '576px');
             }
         });
     });
