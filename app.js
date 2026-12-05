@@ -442,6 +442,32 @@ function hidePlotHoverTooltip() {
     if (tooltip) tooltip.classList.remove('show');
 }
 
+// Register Avatar 3 plot coordinates onto the 1024x576 schematic layout image without altering satellite/3D coordinates.
+const AVATAR3_SCHEMATIC_BASE_SCALE_X = 1024 / 2500;
+const AVATAR3_SCHEMATIC_BASE_SCALE_Y = 576 / 1579;
+const AVATAR3_SCHEMATIC_FIT_AX = 0.978979;
+const AVATAR3_SCHEMATIC_FIT_BX = 4.7113;
+const AVATAR3_SCHEMATIC_FIT_AY = 1.006351;
+const AVATAR3_SCHEMATIC_FIT_BY = -1.6859;
+
+function getAvatar3SchematicPoint(coords) {
+    const baseX = coords.left * AVATAR3_SCHEMATIC_BASE_SCALE_X;
+    const baseY = coords.top * AVATAR3_SCHEMATIC_BASE_SCALE_Y;
+    return {
+        x: AVATAR3_SCHEMATIC_FIT_AX * baseX + AVATAR3_SCHEMATIC_FIT_BX,
+        y: AVATAR3_SCHEMATIC_FIT_AY * baseY + AVATAR3_SCHEMATIC_FIT_BY
+    };
+}
+
+function invertAvatar3SchematicPoint(x, y) {
+    const baseX = (x - AVATAR3_SCHEMATIC_FIT_BX) / AVATAR3_SCHEMATIC_FIT_AX;
+    const baseY = (y - AVATAR3_SCHEMATIC_FIT_BY) / AVATAR3_SCHEMATIC_FIT_AY;
+    return {
+        left: Math.round(baseX / AVATAR3_SCHEMATIC_BASE_SCALE_X),
+        top: Math.round(baseY / AVATAR3_SCHEMATIC_BASE_SCALE_Y)
+    };
+}
+
 function renderPlotDots() {
     queueMicrotask(applySmartFinderHighlights);
     plotsOverlay.innerHTML = '';
@@ -454,11 +480,9 @@ function renderPlotDots() {
         if (comingSoonOverlay) comingSoonOverlay.style.display = 'none';
         if (mapContainer) mapContainer.classList.remove('blurred-layout');
         
-        const scaleX = 1024 / 2500;
-        const scaleY = 576 / 1579;
-        
         Object.keys(coordsSource).forEach(plotNo => {
             const coords = coordsSource[plotNo];
+            const schematicPt = getAvatar3SchematicPoint(coords);
             const detail = dataSource.find(p => String(p.plot_no) === String(plotNo));
             const status = detail ? detail.plot_status : 'AVAILABLE';
             
@@ -481,8 +505,8 @@ function renderPlotDots() {
                 lockBadge.innerHTML = '<i class="fa-solid fa-lock" style="font-size: 8px; color: #f87171; margin: 0; padding: 0; line-height: 1;"></i>';
                 dot.appendChild(lockBadge);
             }
-            dot.style.left = `${(coords.left * scaleX) - 8}px`;
-            dot.style.top = `${(coords.top * scaleY) - 8}px`;
+            dot.style.left = `${schematicPt.x - 8}px`;
+            dot.style.top = `${schematicPt.y - 8}px`;
             dot.textContent = plotNo;
             
             // Hover Tooltip Listeners
@@ -963,10 +987,9 @@ function focusOnPlot(plotNo) {
     let x2d = coords.left;
     let y2d = coords.top;
     if (currentProject === 'avatar3') {
-        const scaleX = 1024 / 2500;
-        const scaleY = 576 / 1579;
-        x2d = coords.left * scaleX;
-        y2d = coords.top * scaleY;
+        const schematicPt = getAvatar3SchematicPoint(coords);
+        x2d = schematicPt.x;
+        y2d = schematicPt.y;
     }
     
     // Zoom close and Center on coordinates
@@ -2827,10 +2850,9 @@ function handleMapClick(e) {
     
     let origLeft, origTop;
     if (currentProject === 'avatar3') {
-        const scaleX = 1024 / 2500;
-        const scaleY = 576 / 1579;
-        origLeft = Math.round(clickX / scaleX);
-        origTop = Math.round(clickY / scaleY);
+        const mapped = invertAvatar3SchematicPoint(clickX, clickY);
+        origLeft = mapped.left;
+        origTop = mapped.top;
     } else {
         origLeft = Math.round(clickX);
         origTop = Math.round(clickY);
