@@ -309,6 +309,7 @@ body.layout-shell .approval-popover .registration-item { font-size:14px!importan
 body.layout-shell .approval-popover .registration-item img,body.layout-shell .approval-popover .registration-item:has(img[alt="RERA"]) img { width:64px!important; height:44px!important; flex:0 0 64px; min-width:64px; object-fit:contain; }
 body.layout-shell .approval-popover .registration-item span { white-space:nowrap; }
 body.layout-shell .floating-legend-item:focus-visible { outline:3px solid #0F6AA0; outline-offset:2px; }
+body.layout-shell .map-container { will-change:auto; }
 body.layout-shell #mapContainer { touch-action:none; }
 body.layout-shell .map-tool-strip,body.layout-shell #floatingLegendCard { touch-action:manipulation; }
 @media(max-width:992px) { body.layout-shell .dashboard-header > .mobile-search-open { display:block!important; } }
