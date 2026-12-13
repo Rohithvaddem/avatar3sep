@@ -1,0 +1,12 @@
+{
+  "title": "Large Modular Pack of Roads",
+  "source": "large_modular_pack_of_russian_roads.glb",
+  "modules": [
+    "RoadStraight",
+    "RoadStraightSolid",
+    "Road4Way",
+    "RoadTJunction",
+    "RoadWide"
+  ],
+  "optimization": "Extracted 5 clean road/intersection modules, normalized meters scale, raised decals 4mm to prevent Z-fighting"
+}

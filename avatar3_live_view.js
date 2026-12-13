@@ -186,7 +186,7 @@
             plot_no: plotNo,
             plot_size: '200.00',
             extent_sq_mtrs: '167.22',
-            facing: 'East',
+            facing: '',
             plot_status: 'AVAILABLE',
             dim_north: "36' 0\"",
             dim_south: "36' 0\"",
@@ -349,6 +349,7 @@
         setupSingleRoamingCar();
         if (singleCarMesh) singleCarMesh.traverse(object => { object.castShadow = false; });
         setupStreetLights();
+        setupDownloadedRoads();
         setupDownloadedLandscaping();
 
         // 11. Highlight Beacon
@@ -599,6 +600,301 @@
     /**
      * Build lush 3D trees across parks and boulevard
      */
+    function setupDownloadedRoads() {
+        if (!THREE.GLTFLoader || !window.AVATAR3_ROADS_B64) return;
+        const bytes = Uint8Array.from(atob(window.AVATAR3_ROADS_B64), c => c.charCodeAt(0));
+        new THREE.GLTFLoader().parse(bytes.buffer, '', gltf => {
+            const roadRoot = gltf.scene;
+            const modules = {};
+            roadRoot.traverse(obj => {
+                if (obj.isMesh && obj.name) modules[obj.name] = obj;
+                if (obj.name && ['RoadStraight', 'RoadStraightSolid', 'Road4Way', 'RoadTJunction', 'RoadWide'].includes(obj.name)) {
+                    modules[obj.name] = obj;
+                }
+            });
+            const roadsGroup = new THREE.Group();
+            roadsGroup.name = 'DownloadedModularRoads';
+            layoutWorldGroup.add(roadsGroup);
+
+            const VX = { V0: -73.60, V1: -57.65, V2: -41.95, V3: -25.95, V4: -10.00, V5: 5.90, V6: 23.10, V7: 41.10 };
+            const HZ = { H1: -36.25, H2: 18.45 };
+            const JUNCTION_SCALE = 0.96;
+            const JUNCTION_ARM = 4.3 * JUNCTION_SCALE; // 4.128m flush with 8.6 * 0.96 / 2
+            const ROAD_Y = 0.022;
+
+            function instanceModule(modObj, placements, tag) {
+                if (!modObj || !placements.length) return;
+                modObj.updateMatrixWorld(true);
+                const meshes = [];
+                modObj.traverse(c => { if (c.isMesh) meshes.push(c); });
+                meshes.forEach((srcMesh, idx) => {
+                    const mat = srcMesh.material ? srcMesh.material.clone() : new THREE.MeshStandardMaterial({ color: 0x333333 });
+                    mat.roughness = Math.max(mat.roughness ?? 0.85, 0.78);
+                    mat.metalness = 0.05;
+                    mat.polygonOffset = true;
+                    mat.polygonOffsetFactor = -3;
+                    mat.polygonOffsetUnits = -6;
+                    const inst = new THREE.InstancedMesh(srcMesh.geometry, mat, placements.length);
+                    inst.name = tag + '-' + idx;
+                    inst.castShadow = false;
+                    inst.receiveShadow = true;
+                    inst.frustumCulled = false;
+                    inst.userData = { isRoad: true };
+                    const m = new THREE.Matrix4();
+                    const q = new THREE.Quaternion();
+                    const e = new THREE.Euler();
+                    const p = new THREE.Vector3();
+                    const s = new THREE.Vector3();
+                    placements.forEach((pl, i) => {
+                        p.set(pl.x, ROAD_Y, pl.z);
+                        e.set(0, pl.yaw || 0, 0);
+                        q.setFromEuler(e);
+                        s.set(pl.sx || 1, 1, pl.sz || 1);
+                        m.compose(p, q, s);
+                        inst.setMatrixAt(i, m);
+                    });
+                    inst.instanceMatrix.needsUpdate = true;
+                    roadsGroup.add(inst);
+                });
+            }
+
+            // 1. 4-Way Intersections
+            const fourWays = [
+                { x: VX.V1, z: HZ.H1, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V2, z: HZ.H1, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V2, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V3, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V4, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V5, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
+                { x: VX.V6, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }
+            ];
+            instanceModule(modules.Road4Way, fourWays, 'Road4Way');
+
+            // 2. 3-Way T-Junctions (bar centerline at local z=0, stem along +Z)
+            const tJunctions = [
+                { x: VX.V1, z: HZ.H2, yaw: Math.PI / 2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },  // bar N-S on V1, stem East H2
+                { x: VX.V7, z: HZ.H2, yaw: -Math.PI / 2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }, // bar N-S on V7, stem West H2
+                { x: VX.V3, z: HZ.H1, yaw: 0, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }             // bar E-W on H1, stem South V3
+            ];
+            instanceModule(modules.RoadTJunction, tJunctions, 'RoadTJunction');
+
+            // 3. Tiled Straight Road Corridors (every ~3.2m tile keeps lane stripes & grain proportional)
+            const segments = [
+                // V0 (Park-4 corridor meeting H1 cleanly without protruding stubs)
+                [VX.V0, -58.0, VX.V0, HZ.H1 + 1.0, 3.6],
+                // V1
+                [VX.V1, -58.0, VX.V1, HZ.H1 - JUNCTION_ARM, 4.4],
+                [VX.V1, HZ.H1 + JUNCTION_ARM, VX.V1, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V1 + 0.4, HZ.H2 + 2.1, -52.8, 22.8, 3.9],
+                // V2
+                [VX.V2, -58.0, VX.V2, HZ.H1 - JUNCTION_ARM, 4.4],
+                [VX.V2, HZ.H1 + JUNCTION_ARM, VX.V2, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V2, HZ.H2 + JUNCTION_ARM, VX.V2, 45.8, 4.4],
+                // V3..V7
+                [VX.V3, HZ.H1 + JUNCTION_ARM, VX.V3, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V3, HZ.H2 + JUNCTION_ARM, VX.V3, 54.4, 4.4],
+                [VX.V4, -31.2, VX.V4, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V4, HZ.H2 + JUNCTION_ARM, VX.V4, 57.5, 4.4],
+                [VX.V5, -31.2, VX.V5, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V5, HZ.H2 + JUNCTION_ARM, VX.V5, 55.6, 4.4],
+                [VX.V6, -31.2, VX.V6, HZ.H2 - JUNCTION_ARM, 4.4],
+                [VX.V6, HZ.H2 + JUNCTION_ARM, VX.V6, 51.0, 4.4],
+                [VX.V7, -32.0, VX.V7, HZ.H2 - JUNCTION_ARM, 4.6],
+                [VX.V7, HZ.H2 + JUNCTION_ARM, VX.V7, 46.2, 4.6],
+                // H1 (NW)
+                [-77.0, HZ.H1, VX.V1 - JUNCTION_ARM, HZ.H1, 4.4],
+                [VX.V1 + JUNCTION_ARM, HZ.H1, VX.V2 - JUNCTION_ARM, HZ.H1, 4.4],
+                [VX.V2 + JUNCTION_ARM, HZ.H1, VX.V3 - JUNCTION_ARM, HZ.H1, 4.4],
+                // H2 (Main EW spine)
+                [VX.V1 + JUNCTION_ARM, HZ.H2, VX.V2 - JUNCTION_ARM, HZ.H2, 4.4],
+                [VX.V2 + JUNCTION_ARM, HZ.H2, VX.V3 - JUNCTION_ARM, HZ.H2, 4.4],
+                [VX.V3 + JUNCTION_ARM, HZ.H2, VX.V4 - JUNCTION_ARM, HZ.H2, 4.4],
+                [VX.V4 + JUNCTION_ARM, HZ.H2, VX.V5 - JUNCTION_ARM, HZ.H2, 4.4],
+                [VX.V5 + JUNCTION_ARM, HZ.H2, VX.V6 - JUNCTION_ARM, HZ.H2, 4.4],
+                [VX.V6 + JUNCTION_ARM, HZ.H2, VX.V7 - JUNCTION_ARM, HZ.H2, 4.4],
+                // Diagonal East Entrance Avenue (covers full 5.8m black corridor above Plots 1-6)
+                [VX.V7 + 0.6, 19.3, 92.0, -6.3, 5.8],
+                // Plot 1 / Park-1 stub road (centered cleanly between Plot 1 and Park-1)
+                [73.2, 5.4, 76.8, 12.2, 4.2]
+            ];
+            const tilePlacements = [];
+            segments.forEach(([x0, z0, x1, z1, width]) => {
+                const dx = x1 - x0, dz = z1 - z0;
+                const len = Math.hypot(dx, dz);
+                if (len < 0.3) return;
+                const yaw = Math.atan2(-dz, dx);
+                const tiles = Math.max(1, Math.round(len / 3.2));
+                const tileLen = len / tiles;
+                const sx = tileLen / 2.0; // RoadStraight base X length is 2.0m
+                const sz = width / 4.6;   // RoadStraight base Z width is 4.6m
+                for (let t = 0; t < tiles; t++) {
+                    const f = (t + 0.5) / tiles;
+                    tilePlacements.push({ x: x0 + dx * f, z: z0 + dz * f, yaw, sx, sz });
+                }
+            });
+            instanceModule(modules.RoadStraight, tilePlacements, 'RoadStraight');
+            if (renderer) renderer.shadowMap.needsUpdate = true;
+        }, error => console.error('Downloaded roads could not load:', error));
+    }
+
+    function addParkPlayEquipment(parent) {
+        const playGroup = new THREE.Group();
+        playGroup.name = 'ParkPlayEquipment';
+        parent.add(playGroup);
+
+        const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.5 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
+        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+        const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.35 });
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
+        const sandMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.95 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.65 });
+
+        function mountEquip(localGroup, x, z, yaw, scale = 1) {
+            const holder = new THREE.Group();
+            const m = metricPropMatrix(new THREE.Vector3(x, 0.10, z), yaw, scale);
+            holder.matrixAutoUpdate = false;
+            holder.matrix.copy(m);
+            holder.add(localGroup);
+            playGroup.add(holder);
+        }
+
+        function addSwingSet(x, z, yaw) {
+            const g = new THREE.Group();
+            const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8), poleMat);
+            bar.rotation.z = Math.PI / 2;
+            bar.position.y = 2.15;
+            g.add(bar);
+            [-1.5, 1.5].forEach(lx => {
+                [-0.75, 0.75].forEach(lz => {
+                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 2.35, 8), redMat);
+                    leg.position.set(lx, 1.08, lz * 0.5);
+                    leg.rotation.x = lz > 0 ? 0.34 : -0.34;
+                    g.add(leg);
+                });
+            });
+            [-0.55, 0.55].forEach(sx => {
+                [-0.18, 0.18].forEach(cx => {
+                    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.55, 6), poleMat);
+                    chain.position.set(sx + cx, 1.38, 0);
+                    g.add(chain);
+                });
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.24), yellowMat);
+                seat.position.set(sx, 0.60, 0);
+                g.add(seat);
+            });
+            mountEquip(g, x, z, yaw, 1.05);
+        }
+
+        function addSlideTower(x, z, yaw) {
+            const g = new THREE.Group();
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 1.4), woodMat);
+            deck.position.y = 1.25;
+            g.add(deck);
+            [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62]].forEach(([px, pz]) => {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 8), poleMat);
+                post.position.set(px, 1.3, pz);
+                g.add(post);
+            });
+            const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.85, 4), yellowMat);
+            canopy.position.y = 2.98;
+            canopy.rotation.y = Math.PI / 4;
+            g.add(canopy);
+            // Slide chute extending forward (+Z)
+            const slide = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 2.1), blueMat);
+            slide.position.set(0, 0.65, 1.55);
+            slide.rotation.x = 0.56;
+            g.add(slide);
+            // Steps on opposite side (-Z)
+            for (let i = 0; i < 4; i++) {
+                const rung = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.16), redMat);
+                rung.position.set(0, 0.3 + i * 0.28, -0.78);
+                g.add(rung);
+            }
+            mountEquip(g, x, z, yaw, 1.0);
+        }
+
+        function addSeesawAndSandbox(x, z, yaw, withSandbox) {
+            const g = new THREE.Group();
+            if (withSandbox) {
+                const rim = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.22, 2.2), woodMat);
+                rim.position.set(0, 0.11, -1.35);
+                g.add(rim);
+                const sand = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 1.85), sandMat);
+                sand.position.set(0, 0.16, -1.35);
+                g.add(sand);
+            }
+            const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.52, 8), poleMat);
+            pivot.position.set(0, 0.26, withSandbox ? 0.65 : 0);
+            g.add(pivot);
+            const plank = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.32), redMat);
+            plank.position.set(0, 0.54, withSandbox ? 0.65 : 0);
+            plank.rotation.z = 0.20;
+            g.add(plank);
+            [-1.15, 1.15].forEach((hx, idx) => {
+                const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.32, 6), yellowMat);
+                handle.position.set(hx, 0.72 + (idx ? 0.22 : -0.22), withSandbox ? 0.65 : 0);
+                g.add(handle);
+            });
+            mountEquip(g, x, z, yaw, 1.0);
+        }
+
+        function addMerryGoRound(x, z) {
+            const g = new THREE.Group();
+            const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.18, 0.12, 16), yellowMat);
+            disc.position.y = 0.20;
+            g.add(disc);
+            const center = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.9, 10), poleMat);
+            center.position.y = 0.55;
+            g.add(center);
+            for (let i = 0; i < 4; i++) {
+                const a = (i * Math.PI) / 2;
+                const rail = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.05), redMat);
+                rail.position.set(Math.cos(a) * 0.5, 0.78, Math.sin(a) * 0.5);
+                rail.rotation.y = -a;
+                g.add(rail);
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.56, 6), blueMat);
+                post.position.set(Math.cos(a) * 0.94, 0.50, Math.sin(a) * 0.94);
+                g.add(post);
+            }
+            mountEquip(g, x, z, 0, 1.05);
+        }
+
+        function addParkGazebo(x, z, yaw) {
+            const g = new THREE.Group();
+            const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.85, 0.14, 6), woodMat);
+            pad.position.y = 0.07;
+            g.add(pad);
+            for (let i = 0; i < 6; i++) {
+                const a = (i * Math.PI) / 3;
+                const col = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.25, 8), poleMat);
+                col.position.set(Math.cos(a) * 1.45, 1.18, Math.sin(a) * 1.45);
+                g.add(col);
+            }
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.95, 6), roofMat);
+            roof.position.y = 2.75;
+            g.add(roof);
+            mountEquip(g, x, z, yaw, 0.95);
+        }
+
+        // Park-3 West Playground (aligned cleanly onto painted pads on Avatar 3 layout!)
+        addSwingSet(-67.2, -26.8, 0.30);
+        addSlideTower(-65.2, -17.5, Math.PI / 2);
+        addSeesawAndSandbox(-65.5, -9.0, 0.25, true);
+        addMerryGoRound(-62.5, 0.2);
+
+        // Park-2 Pond Garden & Playground
+        addSeesawAndSandbox(-49.5, 27.5, -0.4, false);
+        addParkGazebo(-53.5, 30.8, 0.4);
+
+        // Park-1 Entrance Garden Gazebo
+        addParkGazebo(84.8, 6.2, -0.45);
+
+        // Park-4 Northwest Play Corner
+        addSeesawAndSandbox(-82.5, -52.0, 0.65, false);
+        addSwingSet(-79.5, -45.5, 0.65);
+    }
+
     function setupDownloadedLandscaping() {
         if (!THREE.GLTFLoader || !window.AVATAR3_TREES_B64 || !window.AVATAR3_BENCH_B64) return;
         const parse = data => new Promise((resolve, reject) => {
@@ -610,40 +906,85 @@
             landscaping.name = 'DownloadedParkLandscaping';
             layoutWorldGroup.add(landscaping);
             const placements = [];
-            // Follow the green outer edge of the layout image, including the entrance arm.
-            const border = [[.119,.071],[.368,.082],[.372,.229],[.665,.265],
-                [.681,.601],[.870,.425],[.876,.573],[.861,.606],[.686,.754],
-                [.644,.891],[.513,.945],[.341,.902],[.294,.824],[.253,.704],
-                [.215,.510],[.187,.268],[.119,.071]];
-            for (let i = 1; i < border.length; i++) {
-                const a = new THREE.Vector3((border[i-1][0]-.5)*LAYOUT_WIDTH, 0, (border[i-1][1]-.5)*LAYOUT_HEIGHT);
-                const b = new THREE.Vector3((border[i][0]-.5)*LAYOUT_WIDTH, 0, (border[i][1]-.5)*LAYOUT_HEIGHT);
-                const steps = Math.max(1, Math.ceil(a.distanceTo(b)/3.6));
-                for (let j = 0; j < steps; j++) {
-                    const position = a.clone().lerp(b,j/steps);
-                    // Keep canopies away from plot centres and their labels.
-                    if (Object.values(plotGroups).some(plot => plot.position.distanceTo(position) < 3.2)) continue;
-                    placements.push({position, height:2.5+(placements.length%3)*.25, variant:placements.length%3, yaw:placements.length*2.4});
+
+            // Sample perimeter border chains by uniform arc-length, skipping the East Entrance gate
+            const northEastBorder = [[.119,.071],[.368,.082],[.372,.229],[.665,.265],[.681,.601],[.868,.425]];
+            const southWestBorder = [[.876,.535],[.861,.606],[.686,.754],[.644,.891],[.513,.945],[.341,.902],[.294,.824],[.253,.704],[.215,.510],[.187,.268],[.119,.071]];
+            const sampleChainEvenly = (chain, spacing = 4.4) => {
+                let carry = 0;
+                for (let i = 1; i < chain.length; i++) {
+                    const a = new THREE.Vector3((chain[i-1][0]-.5)*LAYOUT_WIDTH, 0, (chain[i-1][1]-.5)*LAYOUT_HEIGHT);
+                    const b = new THREE.Vector3((chain[i][0]-.5)*LAYOUT_WIDTH, 0, (chain[i][1]-.5)*LAYOUT_HEIGHT);
+                    const segLen = a.distanceTo(b);
+                    let d = carry;
+                    while (d <= segLen + 1e-4) {
+                        const position = a.clone().lerp(b, d / segLen);
+                        const nearPlot = Object.values(plotGroups).some(plot => plot.position.distanceTo(position) < 3.2);
+                        const nearGate = position.x > 85 && position.z > -8 && position.z < 1.5;
+                        if (!nearPlot && !nearGate) {
+                            placements.push({
+                                position,
+                                height: 3.4 + (placements.length % 3) * 0.30,
+                                yaw: (placements.length * 1.618) % (Math.PI * 2)
+                            });
+                        }
+                        d += spacing;
+                    }
+                    carry = d - segLen;
                 }
-            }
+            };
+            sampleChainEvenly(northEastBorder, 4.4);
+            sampleChainEvenly(southWestBorder, 4.4);
+
+            // Evenly spaced Park Trees & Park Benches across all 4 Parks
             const parks = [
-                {name:'Park-1', trees:[[81,11],[88,9],[91,4]], benches:[[82,8,-1.05],[87,5,-1.05]]},
-                {name:'Park-2', trees:[[-61,27],[-57,39],[-52,42]], benches:[[-55,32,.7],[-52,36,.7]]},
-                {name:'Park-3', trees:[[-74,-25],[-71,-9],[-67,0]], benches:[[-71,-17,Math.PI/2],[-67,-7,Math.PI/2]]},
-                {name:'Park-4', trees:[[-91,-57],[-83,-55],[-77,-49]], benches:[[-85,-50,.7],[-80,-44,.7]]}
+                {
+                    name: 'Park-1',
+                    trees: [[79.8, 11.2], [89.4, 7.0], [89.0, 1.8], [80.6, 4.4]],
+                    benches: [[81.2, 6.6, -0.45], [88.0, 3.6, -0.45], [84.6, 8.8, 2.69]]
+                },
+                {
+                    name: 'Park-2',
+                    trees: [[-59.5, 25.5], [-54.8, 24.8], [-58.5, 32.0], [-54.0, 41.2], [-49.2, 42.6], [-47.2, 37.5]],
+                    benches: [[-56.0, 28.4, 0.80], [-53.2, 31.4, 0.80], [-50.4, 34.4, 0.80], [-47.8, 30.8, -2.35]]
+                },
+                {
+                    name: 'Park-3',
+                    trees: [[-75.5, -30.5], [-63.5, -31.0], [-73.2, -20.0], [-71.5, -10.5], [-69.0, -1.5], [-65.5, 8.5], [-62.5, 12.2]],
+                    benches: [[-62.6, -25.0, Math.PI / 2], [-62.2, -16.0, Math.PI / 2], [-61.8, -7.0, Math.PI / 2], [-61.4, 2.0, Math.PI / 2], [-70.8, -22.2, 0.30]]
+                },
+                {
+                    name: 'Park-4',
+                    trees: [[-90.5, -56.5], [-85.5, -56.5], [-80.5, -56.5], [-86.5, -49.5], [-82.5, -44.5]],
+                    benches: [[-85.0, -52.5, 0.65], [-81.5, -48.5, 0.65], [-78.5, -51.8, -2.50]]
+                }
             ];
-            parks.forEach(park => park.trees.forEach(([x,z], index) => placements.push({
-                position:new THREE.Vector3(x,.08,z), height:3.4+index*.35, variant:index%3, yaw:index*1.9
+            parks.forEach(park => park.trees.forEach(([x, z], index) => placements.push({
+                position: new THREE.Vector3(x, 0.08, z),
+                height: 3.9 + (index % 3) * 0.35,
+                yaw: index * 1.9
             })));
-            const variants = trees.children;
-            variants.forEach((variant,index) => instanceLandscapeModel(variant,
-                placements.filter(item => item.variant===index), landscaping, 'BorderAndParkTrees-'+index));
-            const benchPlacements = parks.flatMap(park => park.benches.map(([x,z,yaw]) => ({
-                position:new THREE.Vector3(x,.12,z), yaw, width:2.1, park:park.name
+
+            trees.traverse(obj => {
+                if (obj.isMesh && obj.material && String(obj.material.name || '').toLowerCase().includes('leav')) {
+                    obj.material.alphaTest = 0.38;
+                    obj.material.side = THREE.DoubleSide;
+                }
+            });
+            instanceLandscapeModel(trees, placements, landscaping, 'BorderAndParkTrees');
+
+            const benchPlacements = parks.flatMap(park => park.benches.map(([x, z, yaw]) => ({
+                position: new THREE.Vector3(x, 0.12, z), yaw, width: 1.9, park: park.name
             })));
-            instanceLandscapeModel(bench,benchPlacements,landscaping,'ParkBenches');
-            landscaping.userData = {treeCount:placements.length, benchCount:benchPlacements.length,
-                parkBenches:parks.map(park => ({park:park.name,count:park.benches.length}))};
+            instanceLandscapeModel(bench, benchPlacements, landscaping, 'ParkBenches');
+
+            addParkPlayEquipment(landscaping);
+
+            landscaping.userData = {
+                treeCount: placements.length,
+                benchCount: benchPlacements.length,
+                parkBenches: parks.map(park => ({ park: park.name, count: park.benches.length }))
+            };
             if (renderer) renderer.shadowMap.needsUpdate = true;
         }).catch(error => console.error('Downloaded landscaping could not load:', error));
     }
@@ -811,7 +1152,7 @@
             const areaSqYd = parseFloat(detail.plot_size) || 200;
             const sizeFactor = Math.min(Math.max(areaSqYd / 200, 0.85), 2.2);
             const pWidth = 3.6 * sizeFactor;
-            const pDepth = 2.8 * sizeFactor;
+            const pDepth = (Number(plotNo) >= 1 && Number(plotNo) <= 6) ? 3.55 * sizeFactor : 2.8 * sizeFactor;
 
             // 3D House Dimensions
             const houseW = pWidth * 0.72;
@@ -889,6 +1230,15 @@
         if (facing.includes('west')) return -Math.PI / 2;
         if (facing.includes('north')) return Math.PI;
         if (facing.includes('south')) return 0;
+        if (plotGroup && plotGroup.position) {
+            const roadsX = [-73.60, -57.65, -41.95, -25.95, -10.00, 5.90, 23.10, 41.10];
+            let bestDx = Infinity;
+            roadsX.forEach(rx => {
+                const dx = rx - plotGroup.position.x;
+                if (Math.abs(dx) < Math.abs(bestDx)) bestDx = dx;
+            });
+            return bestDx >= 0 ? Math.PI / 2 : -Math.PI / 2;
+        }
         return 0;
     }
 
@@ -905,22 +1255,39 @@
             const yaw = roadFacingYaw(plotGroup, detail);
             const rotatedWidth = Math.abs(Math.cos(yaw))*downloadedHouseSize.x + Math.abs(Math.sin(yaw))*downloadedHouseSize.z;
             const rotatedDepth = Math.abs(Math.sin(yaw))*downloadedHouseSize.x + Math.abs(Math.cos(yaw))*downloadedHouseSize.z;
-            const scale = Math.min(pWidth * .86 / rotatedWidth, pDepth * .86 / rotatedDepth) * 1.10;
-            house.scale.setScalar(scale);
+            const boxW = pWidth * 0.92;
+            const boxD = pDepth * 0.92;
+            let houseScaleY;
+            if (Math.abs(Math.cos(yaw)) > 0.95 || Math.abs(Math.sin(yaw)) > 0.95) {
+                const orthoX = Math.abs(Math.cos(yaw)) > 0.5;
+                const fitX = orthoX ? boxW : boxD;
+                const fitZ = orthoX ? boxD : boxW;
+                const sx = fitX / downloadedHouseSize.x;
+                const sz = fitZ / downloadedHouseSize.z;
+                const minScale = Math.min(sx, sz);
+                const scaleX = Math.min(sx, minScale * 1.25);
+                const scaleZ = Math.min(sz, minScale * 1.25);
+                houseScaleY = (scaleX + scaleZ) * 0.62;
+                house.scale.set(scaleX, houseScaleY, scaleZ);
+            } else {
+                const scale = Math.min(boxW / rotatedWidth, boxD / rotatedDepth);
+                houseScaleY = scale * 1.15;
+                house.scale.set(scale, houseScaleY, scale);
+            }
             house.rotation.y = yaw;
             house.traverse(object => {
                 if (!object.isMesh) return;
                 object.material = object.material.clone();
-                // The distant mesh needs planar faces; the exact model retains its source normals.
-                object.material.flatShading = object.userData.distantHouse === true;
+                // Only far LOD uses planar faces; optimized & full luxury villas keep crisp smooth shading.
+                object.material.flatShading = object.userData.farHouse === true;
                 object.castShadow = true;
                 object.receiveShadow = true;
                 object.userData.sharedHouseGeometry = true;
             });
             wrapper.add(house);
-            const pickHeight = downloadedHouseSize.y * scale;
+            const pickHeight = downloadedHouseSize.y * houseScaleY;
             const pickProxy = new THREE.Mesh(
-                new THREE.BoxGeometry(rotatedWidth * scale, pickHeight, rotatedDepth * scale),
+                new THREE.BoxGeometry(boxW, pickHeight, boxD),
                 new THREE.MeshBasicMaterial({visible:false})
             );
             pickProxy.position.y = pickHeight / 2;
@@ -928,7 +1295,7 @@
             wrapper.position.y = .24;
             wrapper.userData = {plotNo, detail, status, baseColorHex:colorHex,
                 baseColor:new THREE.Color(colorHex), defaultY:.24, pWidth, pDepth,
-                pHeight:downloadedHouseSize.y * scale + .24, parentGroup:plotGroup, styleKey:'downloaded'};
+                pHeight:pickHeight + .24, parentGroup:plotGroup, styleKey:'downloaded'};
             return wrapper;
         }
         const colorThree = new THREE.Color(colorHex);
@@ -1233,7 +1600,7 @@
                 [near, far].forEach((model, level) => {
                     const bounds = new THREE.Box3().setFromObject(model);
                     const center = bounds.getCenter(new THREE.Vector3());
-                    const scale = 3.8 / bounds.getSize(new THREE.Vector3()).y;
+                    const scale = 2.1 / bounds.getSize(new THREE.Vector3()).y;
                     const normalization = new THREE.Matrix4().makeScale(scale, scale, scale);
                     normalization.multiply(new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z));
                     model.updateMatrixWorld(true);
@@ -1868,13 +2235,12 @@
             const center = bounds.getCenter(new THREE.Vector3());
             model.position.set(-center.x, -bounds.min.y, -center.z);
             downloadedHouseTemplate = new THREE.Group();
-            model.traverse(object => { if (object.isMesh) object.userData.distantHouse = true; });
             downloadedHouseTemplate.add(model);
             if (far) {
                 const farBounds = new THREE.Box3().setFromObject(far);
                 const farCenter = farBounds.getCenter(new THREE.Vector3());
                 far.position.set(-farCenter.x, -farBounds.min.y, -farCenter.z);
-                far.traverse(object => { if (object.isMesh) object.userData.distantHouse = true; });
+                far.traverse(object => { if (object.isMesh) { object.userData.distantHouse = true; object.userData.farHouse = true; } });
                 downloadedHouseFarTemplate = new THREE.Group();
                 downloadedHouseFarTemplate.add(far);
             }
@@ -2071,10 +2437,10 @@
                         <span style="font-size: 9.5px; color: #94a3b8;">Real-Time 3D</span>
                     </div>
                     <div class="house-style-grid">
-                        <div class="house-style-card ${(customPlotStyles[plotNo] || globalDefaultStyle) === 'downloaded' ? 'active' : ''}" data-style="downloaded" title="Your downloaded Modern Lego House by Arrcaz">
+                        <div class="house-style-card ${(customPlotStyles[plotNo] || globalDefaultStyle) === 'downloaded' ? 'active' : ''}" data-style="downloaded" title="Modern Luxury Villa Architecture">
                             <i class="fa-solid fa-house house-style-icon"></i>
-                            <div class="house-style-name">Downloaded House</div>
-                            <div class="house-style-desc">Modern Lego House</div>
+                            <div class="house-style-name">Luxury Villa</div>
+                            <div class="house-style-desc">Modern Luxury Design</div>
                         </div>
                         <div class="house-style-card ${(customPlotStyles[plotNo] || globalDefaultStyle || 'villa') === 'villa' ? 'active' : ''}" data-style="villa" title="Modern Villa with pitched hip roof & panoramic windows">
                             <i class="fa-solid fa-hotel house-style-icon"></i>
