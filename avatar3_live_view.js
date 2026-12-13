@@ -298,7 +298,7 @@
         // 1. Scene - Sleek transparent 3D viewport (No solid background)
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0xb8d5ed);
-        scene.fog = new THREE.Fog(0xb8d5ed, 700, 1700);
+        scene.fog = new THREE.Fog(0xb8d5ed, 2400, 5200);
 
         // 2. Camera
         camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 4000);
@@ -380,10 +380,10 @@
      * Setup Sun & Ambient Lighting
      */
     function setupLighting() {
-        lights.ambient = new THREE.AmbientLight(0xffffff, 0.65);
+        lights.ambient = new THREE.AmbientLight(0xffffff, 0.55);
         scene.add(lights.ambient);
 
-        lights.sun = new THREE.DirectionalLight(0xffffff, 1.05);
+        lights.sun = new THREE.DirectionalLight(0xffffff, 0.95);
         lights.sun.position.set(120, 220, 100);
         lights.sun.castShadow = true;
         lights.sun.shadow.mapSize.width = 2048;
@@ -398,7 +398,7 @@
         lights.sun.shadow.bias = -0.0004;
         scene.add(lights.sun);
 
-        lights.hemi = new THREE.HemisphereLight(0x87ceeb, 0x1e293b, 0.45);
+        lights.hemi = new THREE.HemisphereLight(0x87ceeb, 0x1e293b, 0.35);
         scene.add(lights.hemi);
     }
 
@@ -406,20 +406,20 @@
         currentLightingMode = mode;
         if (renderer) renderer.shadowMap.needsUpdate = true;
         const palette = {
-            day: { sky: 0xb8d5ed, ground: 0xffffff, hemi: .45 },
+            day: { sky: 0xb8d5ed, ground: 0xffffff, hemi: .35 },
             sunset: { sky: 0xd98665, ground: 0xffb176, hemi: .25 },
             night: { sky: 0x071323, ground: 0x354c78, hemi: .12 }
-        }[mode] || { sky: 0xb8d5ed, ground: 0xffffff, hemi: .45 };
+        }[mode] || { sky: 0xb8d5ed, ground: 0xffffff, hemi: .35 };
         scene.background = new THREE.Color(palette.sky);
-        scene.fog = new THREE.Fog(palette.sky, 700, 1700);
+        scene.fog = new THREE.Fog(palette.sky, 2400, 5200);
         lights.hemi.intensity = palette.hemi;
         lights.hemi.color.set(palette.sky);
 
         if (mode === 'day') {
-            lights.sun.intensity = 1.1;
+            lights.sun.intensity = 0.95;
             lights.sun.color.set(0xffffff);
             lights.sun.position.set(120, 220, 100);
-            lights.ambient.intensity = 0.65;
+            lights.ambient.intensity = 0.55;
             lights.ambient.color.set(0xffffff);
             if (headlightMat) headlightMat.emissiveIntensity = 1.0;
             if (taillightMat) taillightMat.emissiveIntensity = 1.0;
@@ -574,6 +574,7 @@
             side: THREE.DoubleSide,
             transparent: true,
             alphaTest: 0.05,
+            fog: false,
             depthWrite: false,
             depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
         });
@@ -1132,47 +1133,62 @@
             return;
         }
 
-        const cornerStoneGeo = new THREE.BoxGeometry(0.35, 0.6, 0.35);
-        const cornerStoneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+        const allPlotPoints = {};
+        plotNumbers.forEach(pNo => {
+            const c = coordsSource[pNo];
+            if (c && typeof c.left === 'number' && typeof c.top === 'number') {
+                allPlotPoints[pNo] = {
+                    x: (c.left / 2500 - 0.5) * LAYOUT_WIDTH,
+                    z: (c.top / 1579 - 0.5) * LAYOUT_HEIGHT
+                };
+            }
+        });
 
         plotNumbers.forEach(plotNo => {
-            const coord = coordsSource[plotNo];
-            if (!coord || typeof coord.left !== 'number' || typeof coord.top !== 'number') return;
-
-            const normX = coord.left / 2500 - 0.5;
-            const normZ = coord.top / 1579 - 0.5;
-            const posX = normX * LAYOUT_WIDTH;
-            const posZ = normZ * LAYOUT_HEIGHT;
+            const pt = allPlotPoints[plotNo];
+            if (!pt) return;
+            const posX = pt.x;
+            const posZ = pt.z;
 
             const detail = getPlotDetails(plotNo);
             const status = getPlotStatus(detail, plotNo);
             const colorHex = getStatusColorHex(status);
             const colorThree = new THREE.Color(colorHex);
 
-            const areaSqYd = parseFloat(detail.plot_size) || 200;
-            const sizeFactor = Math.min(Math.max(areaSqYd / 200, 0.85), 2.2);
-            const pWidth = 3.6 * sizeFactor;
-            const pDepth = (Number(plotNo) >= 1 && Number(plotNo) <= 6) ? 3.55 * sizeFactor : 2.8 * sizeFactor;
+            const nPlot = Number(plotNo);
+            let pWidth, pDepth;
+            if (nPlot >= 1 && nPlot <= 6) {
+                pWidth = nPlot === 1 ? 5.2 : 3.9;
+                pDepth = 6.2;
+            } else {
+                let minEW = 5.2, minNS = 4.6;
+                plotNumbers.forEach(otherNo => {
+                    const nOther = Number(otherNo);
+                    if (otherNo === plotNo || (nOther >= 1 && nOther <= 6) || !allPlotPoints[otherNo]) return;
+                    const dx = Math.abs(allPlotPoints[otherNo].x - posX);
+                    const dz = Math.abs(allPlotPoints[otherNo].z - posZ);
+                    if (dz < 2.2 && dx > 3.0 && dx < 9.0 && dx < minEW) minEW = dx;
+                    if (dx < 2.2 && dz > 2.8 && dz < 9.0 && dz < minNS) minNS = dz;
+                });
+                pWidth = Math.min(minEW * 0.90, 5.9);
+                pDepth = Math.min(minNS * 0.88, 5.5);
+            }
 
             // 3D House Dimensions
             const houseW = pWidth * 0.72;
             const houseD = pDepth * 0.68;
             const houseH = 1.35;
-            const plinthH = 0.16;
+            const plinthH = 0.06;
             const roofH = 1.05;
 
             const plotGroup = new THREE.Group();
             plotGroup.position.set(posX, 0, posZ);
 
-            // 1. Plot Foundation Plinth / Base
-            const plinthGeo = new THREE.BoxGeometry(pWidth * 0.94, plinthH, pDepth * 0.94);
-            const plinthMat = new THREE.MeshStandardMaterial({
-                color: 0x334155,
-                roughness: 0.85
-            });
+            // 1. Invisible plot footprint pad (keeps full plot click/hover area without visual boundary slabs or pillars)
+            const plinthGeo = new THREE.BoxGeometry(pWidth * 0.96, 0.14, pDepth * 0.96);
+            const plinthMat = new THREE.MeshBasicMaterial({ visible: false });
             const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
-            plinthMesh.position.y = plinthH / 2 + 0.08;
-            plinthMesh.receiveShadow = true;
+            plinthMesh.position.y = 0.08;
             plotGroup.add(plinthMesh);
 
             // 2. Main 3D Architecture Model (Customizable: Villa, Duplex, Bungalow, Open Plot)
@@ -1182,18 +1198,6 @@
             plotGroup.name = 'Villa-' + plotNo;
             plotGroup.add(houseMesh);
             plotMeshes[plotNo] = houseMesh;
-
-            // Plot Survey Corner Stones
-            const hw = pWidth / 2;
-            const hd = pDepth / 2;
-            const corners = [
-                [-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd]
-            ];
-            corners.forEach(([cx, cz]) => {
-                const stone = new THREE.Mesh(cornerStoneGeo, cornerStoneMat);
-                stone.position.set(cx, 0.25, cz);
-                plotGroup.add(stone);
-            });
 
             // Plot Number Sprite Floating Above Roof Peak
             const labelSprite = createPlotNumberSprite(plotNo, colorHex);
@@ -1253,27 +1257,20 @@
             if (downloadedHouseFarTemplate) house.addLevel(downloadedHouseFarTemplate.clone(true), 600);
             houseLods.set(String(plotNo), house);
             const yaw = roadFacingYaw(plotGroup, detail);
-            const rotatedWidth = Math.abs(Math.cos(yaw))*downloadedHouseSize.x + Math.abs(Math.sin(yaw))*downloadedHouseSize.z;
-            const rotatedDepth = Math.abs(Math.sin(yaw))*downloadedHouseSize.x + Math.abs(Math.cos(yaw))*downloadedHouseSize.z;
-            const boxW = pWidth * 0.92;
-            const boxD = pDepth * 0.92;
-            let houseScaleY;
-            if (Math.abs(Math.cos(yaw)) > 0.95 || Math.abs(Math.sin(yaw)) > 0.95) {
-                const orthoX = Math.abs(Math.cos(yaw)) > 0.5;
-                const fitX = orthoX ? boxW : boxD;
-                const fitZ = orthoX ? boxD : boxW;
-                const sx = fitX / downloadedHouseSize.x;
-                const sz = fitZ / downloadedHouseSize.z;
-                const minScale = Math.min(sx, sz);
-                const scaleX = Math.min(sx, minScale * 1.25);
-                const scaleZ = Math.min(sz, minScale * 1.25);
-                houseScaleY = (scaleX + scaleZ) * 0.62;
-                house.scale.set(scaleX, houseScaleY, scaleZ);
-            } else {
-                const scale = Math.min(boxW / rotatedWidth, boxD / rotatedDepth);
-                houseScaleY = scale * 1.15;
-                house.scale.set(scale, houseScaleY, scale);
-            }
+            const boxW = pWidth * 0.95;
+            const boxD = pDepth * 0.95;
+            const orthoX = Math.abs(Math.cos(yaw)) > 0.5;
+            const nPlotNo = Number(plotNo);
+            // Plots 1-6 are oriented to the diagonal avenue: fit width along road (pWidth) and depth into lot (pDepth)
+            const fitX = (nPlotNo >= 1 && nPlotNo <= 6) ? boxW : (orthoX ? boxW : boxD);
+            const fitZ = (nPlotNo >= 1 && nPlotNo <= 6) ? boxD : (orthoX ? boxD : boxW);
+            const sx = fitX / downloadedHouseSize.x;
+            const sz = fitZ / downloadedHouseSize.z;
+            const minScale = Math.min(sx, sz);
+            const scaleX = Math.min(sx, minScale * 1.32);
+            const scaleZ = Math.min(sz, minScale * 1.32);
+            const houseScaleY = (scaleX + scaleZ) * 0.62;
+            house.scale.set(scaleX, houseScaleY, scaleZ);
             house.rotation.y = yaw;
             house.traverse(object => {
                 if (!object.isMesh) return;
@@ -1287,15 +1284,16 @@
             wrapper.add(house);
             const pickHeight = downloadedHouseSize.y * houseScaleY;
             const pickProxy = new THREE.Mesh(
-                new THREE.BoxGeometry(boxW, pickHeight, boxD),
+                new THREE.BoxGeometry(fitX, pickHeight, fitZ),
                 new THREE.MeshBasicMaterial({visible:false})
             );
+            pickProxy.rotation.y = yaw;
             pickProxy.position.y = pickHeight / 2;
             wrapper.add(pickProxy);
-            wrapper.position.y = .24;
+            wrapper.position.y = .045;
             wrapper.userData = {plotNo, detail, status, baseColorHex:colorHex,
-                baseColor:new THREE.Color(colorHex), defaultY:.24, pWidth, pDepth,
-                pHeight:pickHeight + .24, parentGroup:plotGroup, styleKey:'downloaded'};
+                baseColor:new THREE.Color(colorHex), defaultY:.045, pWidth, pDepth,
+                pHeight:pickHeight + .045, parentGroup:plotGroup, styleKey:'downloaded'};
             return wrapper;
         }
         const colorThree = new THREE.Color(colorHex);
@@ -1589,7 +1587,7 @@
                         if (index % 2) return;
                         const data = plotMeshes[item.plotNo].userData;
                         const edge = (Math.abs(item.direction.x) * data.pWidth + Math.abs(item.direction.z) * data.pDepth) / 2;
-                        const position = item.group.position.clone().addScaledVector(item.direction, edge + .45);
+                        const position = item.group.position.clone().addScaledVector(item.direction, edge + .28);
                         position.y = .12;
                         streetLightPlacements.push({plotNo:item.plotNo, position, yaw:item.yaw});
                     });
@@ -1881,13 +1879,13 @@
             nearby.push({lod, distance:camera.position.distanceTo(houseWorldPosition), plotNo});
         });
         nearby.sort((a,b) => a.distance-b.distance);
-        if (nearby[0]?.distance < 65 && !downloadedHouseFullTemplate) loadFullHouseOnDemand();
+        if (nearby[0]?.distance < 85 && !downloadedHouseFullTemplate) loadFullHouseOnDemand();
         let fullCount = 0, mediumCount = 0;
         nearby.forEach(({lod,distance,plotNo}) => {
             let level = lod.levels.length-1;
-            if (downloadedHouseFullTemplate && distance < 65 && fullCount < 1) {
+            if (downloadedHouseFullTemplate && distance < 85 && fullCount < 2) {
                 level = 0; fullCount++;
-            } else if (distance < 180 && mediumCount < 8) {
+            } else if (distance < 420 && mediumCount < 48) {
                 level = downloadedHouseFullTemplate ? 1 : 0; mediumCount++;
             }
             lod.levels.forEach((entry,index) => entry.object.visible = index === level);
@@ -2728,7 +2726,7 @@
             new THREE.PlaneGeometry(aerial ? aerial.width : 1400, aerial ? aerial.depth : 933),
             new THREE.MeshBasicMaterial({
                 color:0xffffff, side:THREE.DoubleSide,
-                transparent:false, depthWrite:true,
+                transparent:false, depthWrite:true, fog:false,
                 polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1
             })
         );

@@ -366,6 +366,20 @@ def remap_materials(doc, binary, used_mat_indices, max_img_dim=512, tex_mode="fu
         if tex_mode != "none" and "baseColorTexture" in pbr:
             force_png = orig.get("alphaMode") == "MASK" or orig.get("alphaMode") == "BLEND"
             new_pbr["baseColorTexture"] = {"index": copy_tex(pbr["baseColorTexture"]["index"], force_png=force_png)}
+        elif tex_mode == "none" and "baseColorTexture" in pbr:
+            # Bake true linear RGB from the source texture so far LOD retains rich wood/charcoal/glass tones instead of white!
+            src_img = doc["textures"][pbr["baseColorTexture"]["index"]]["source"]
+            bv_im = doc["bufferViews"][doc["images"][src_img]["bufferView"]]
+            raw_im = binary[bv_im.get("byteOffset", 0):bv_im.get("byteOffset", 0) + bv_im["byteLength"]]
+            mean_srgb = np.array(Image.open(io.BytesIO(raw_im)).convert("RGB"), dtype=np.float64).mean(axis=(0, 1)) / 255.0
+            lin_rgb = np.power(np.clip(mean_srgb, 0.0, 1.0), 2.2)
+            base_f = new_pbr["baseColorFactor"] if "baseColorFactor" in pbr else [1.0, 1.0, 1.0, 1.0]
+            new_pbr["baseColorFactor"] = [
+                float(lin_rgb[0] * base_f[0]),
+                float(lin_rgb[1] * base_f[1]),
+                float(lin_rgb[2] * base_f[2]),
+                float(base_f[3] if len(base_f) > 3 else 1.0),
+            ]
         if tex_mode == "full":
             for tex_field in ("normalTexture", "metallicRoughnessTexture", "occlusionTexture", "emissiveTexture"):
                 if tex_field in orig and "index" in orig[tex_field]:
