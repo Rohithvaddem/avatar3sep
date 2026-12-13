@@ -43,3 +43,18 @@ test('detailed car is self-contained and the production build retains its loader
  assert.ok(readFileSync('dist/downloaded_car_data.js','utf8').includes('AVATAR3_CAR_B64'));
  assert.ok(readFileSync('dist/avatar 3.html','utf8').includes('Car Concept — Eric Chadwick / DGG'));
 });
+test('3D house roadFacingYaw orients East, West, Cross, and diagonal entrance plots toward their roads',()=>{
+ const yawFn=source.slice(source.indexOf('    function roadFacingYaw('),source.indexOf('    function createPlotArchitectureMesh('));
+ const context={
+  plotGroups:{'1':{position:new THREE.Vector3(74.82,-0,7.25)},'6':{position:new THREE.Vector3(52.12,0,19.45)}},
+  calibration:{width:1.27,depth:1.13}
+ };
+ vm.runInNewContext(yawFn,context);
+ assert.equal(context.roadFacingYaw({name:'Villa-9',position:new THREE.Vector3()},{plot_no:'9',facing:'East'}),Math.PI/2);
+ assert.equal(context.roadFacingYaw({name:'Villa-76',position:new THREE.Vector3()},{plot_no:'76',facing:'East'}),Math.PI/2);
+ assert.equal(context.roadFacingYaw({name:'Villa-136',position:new THREE.Vector3()},{plot_no:'136',facing:'East (Cross)'}),Math.PI/2);
+ assert.equal(context.roadFacingYaw({name:'Villa-77',position:new THREE.Vector3()},{plot_no:'77',facing:'West'}),-Math.PI/2);
+ assert.equal(context.roadFacingYaw({name:'Villa-66',position:new THREE.Vector3()},{plot_no:'66',facing:'North-West'}),-Math.PI/2);
+ const diagYaw=context.roadFacingYaw({name:'Villa-3',position:new THREE.Vector3()},{plot_no:'3',facing:'North'});
+ assert.ok(diagYaw<-2.4 && diagYaw>-2.9,`Expected NW diagonal yaw, got ${diagYaw}`);
+});

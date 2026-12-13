@@ -874,22 +874,22 @@
 
 
     function roadFacingYaw(plotGroup, detail) {
-        const position = plotGroup.position;
-        const path = singleCarState?.waypoints || [];
-        let nearest = Infinity, yaw = 0;
-        for (let i = 1; i < path.length; i++) {
-            const a = path[i-1], b = path[i];
-            const dx = b.x-a.x, dz = b.z-a.z;
-            const lengthSquared = dx*dx+dz*dz;
-            if (!lengthSquared) continue;
-            const t = Math.max(0, Math.min(1, ((position.x-a.x)*dx+(position.z-a.z)*dz)/lengthSquared));
-            const towardX = a.x+t*dx-position.x, towardZ = a.z+t*dz-position.z;
-            const distance = towardX*towardX+towardZ*towardZ;
-            if (distance < nearest) { nearest = distance; yaw = Math.atan2(towardX, towardZ); }
+        const plotNo = Number(detail?.plot_no ?? plotGroup?.name?.replace('Villa-', ''));
+        if (plotNo >= 1 && plotNo <= 6) {
+            const p1 = plotGroups['1']?.position;
+            const p6 = plotGroups['6']?.position;
+            const dx = (p1 && p6) ? (p1.x - p6.x) : 22.70;
+            const dz = (p1 && p6) ? (p1.z - p6.z) : -12.20;
+            const w = (typeof calibration !== 'undefined' && calibration?.width) || 1.27;
+            const d = (typeof calibration !== 'undefined' && calibration?.depth) || 1.13;
+            return Math.atan2((dz * d) / w, (-dx * w) / d);
         }
-        if (nearest < Infinity) return yaw;
-        const facing = String(detail.facing || '').toLowerCase();
-        return facing.includes('east') ? Math.PI/2 : facing.includes('west') ? -Math.PI/2 : facing.includes('north') ? Math.PI : 0;
+        const facing = String(detail?.facing || '').toLowerCase();
+        if (facing.includes('east')) return Math.PI / 2;
+        if (facing.includes('west')) return -Math.PI / 2;
+        if (facing.includes('north')) return Math.PI;
+        if (facing.includes('south')) return 0;
+        return 0;
     }
 
     function createPlotArchitectureMesh(plotNo, detail, status, colorHex, pWidth, pDepth, styleKey, plotGroup) {
@@ -934,6 +934,10 @@
         const colorThree = new THREE.Color(colorHex);
         const roofColor = colorThree.clone().multiplyScalar(0.70);
         const plinthH = 0.16;
+        const yaw = roadFacingYaw(plotGroup, detail);
+        const sideRoad = Math.abs(Math.sin(yaw)) > Math.abs(Math.cos(yaw));
+        const fitW = sideRoad ? pDepth : pWidth;
+        const fitD = sideRoad ? pWidth : pDepth;
 
         let mainMesh;
         let roofMesh = null;
@@ -943,7 +947,7 @@
         if (style === 'open') {
             // Open Residential Plot: Green lawn turf plinth + perimeter boundary walls + entry pillars
             const lawnH = 0.22;
-            const lawnGeo = new THREE.BoxGeometry(pWidth * 0.90, lawnH, pDepth * 0.90);
+            const lawnGeo = new THREE.BoxGeometry(fitW * 0.90, lawnH, fitD * 0.90);
             const lawnMat = new THREE.MeshStandardMaterial({
                 color: 0x16a34a,
                 roughness: 0.8,
@@ -959,35 +963,35 @@
             const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 });
             const wallThick = 0.12;
             const wallH = 0.35;
-            const wL = new THREE.Mesh(new THREE.BoxGeometry(wallThick, wallH, pDepth * 0.88), wallMat);
-            wL.position.set(-pWidth * 0.44, wallH / 2 + lawnH / 2, 0);
+            const wL = new THREE.Mesh(new THREE.BoxGeometry(wallThick, wallH, fitD * 0.88), wallMat);
+            wL.position.set(-fitW * 0.44, wallH / 2 + lawnH / 2, 0);
             mainMesh.add(wL);
 
-            const wR = new THREE.Mesh(new THREE.BoxGeometry(wallThick, wallH, pDepth * 0.88), wallMat);
-            wR.position.set(pWidth * 0.44, wallH / 2 + lawnH / 2, 0);
+            const wR = new THREE.Mesh(new THREE.BoxGeometry(wallThick, wallH, fitD * 0.88), wallMat);
+            wR.position.set(fitW * 0.44, wallH / 2 + lawnH / 2, 0);
             mainMesh.add(wR);
 
-            const wB = new THREE.Mesh(new THREE.BoxGeometry(pWidth * 0.88, wallH, wallThick), wallMat);
-            wB.position.set(0, wallH / 2 + lawnH / 2, -pDepth * 0.44);
+            const wB = new THREE.Mesh(new THREE.BoxGeometry(fitW * 0.88, wallH, wallThick), wallMat);
+            wB.position.set(0, wallH / 2 + lawnH / 2, -fitD * 0.44);
             mainMesh.add(wB);
 
             // Front entry gate posts with status beacon
             const postGeo = new THREE.BoxGeometry(0.28, 0.65, 0.28);
             const postMat = new THREE.MeshStandardMaterial({ color: colorThree, emissive: colorThree, emissiveIntensity: 0.3 });
             const pL = new THREE.Mesh(postGeo, postMat);
-            pL.position.set(-pWidth * 0.22, 0.32, pDepth * 0.44);
+            pL.position.set(-fitW * 0.22, 0.32, fitD * 0.44);
             mainMesh.add(pL);
 
             const pR = new THREE.Mesh(postGeo, postMat);
-            pR.position.set(pWidth * 0.22, 0.32, pDepth * 0.44);
+            pR.position.set(fitW * 0.22, 0.32, fitD * 0.44);
             mainMesh.add(pR);
 
             totalH = plinthH + lawnH + 0.65;
 
         } else if (style === 'duplex') {
             // Contemporary 2-Tier Stacked Duplex with cantilever & rooftop pergola terrace
-            const houseW = pWidth * 0.74;
-            const houseD = pDepth * 0.70;
+            const houseW = fitW * 0.74;
+            const houseD = fitD * 0.70;
             const floor1H = 0.95;
             const floor2H = 0.90;
 
@@ -1048,8 +1052,8 @@
 
         } else if (style === 'bungalow') {
             // Classic Single-Floor Sprawling Estate Bungalow with Columned Veranda
-            const houseW = pWidth * 0.80;
-            const houseD = pDepth * 0.76;
+            const houseW = fitW * 0.80;
+            const houseD = fitD * 0.76;
             const houseH = 1.05;
             const roofH = 0.80;
 
@@ -1102,8 +1106,8 @@
 
         } else {
             // Default 'villa': Architectural 2-story Villa with pitched roof & chimney
-            const houseW = pWidth * 0.72;
-            const houseD = pDepth * 0.68;
+            const houseW = fitW * 0.72;
+            const houseD = fitD * 0.68;
             const houseH = 1.35;
             const roofH = 1.05;
 
@@ -1165,6 +1169,7 @@
             totalH = plinthH + houseH + roofH;
         }
 
+        mainMesh.rotation.y = yaw;
         mainMesh.castShadow = true;
         mainMesh.receiveShadow = true;
         mainMesh.renderOrder = 20;
