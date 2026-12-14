@@ -350,6 +350,7 @@
         if (singleCarMesh) singleCarMesh.traverse(object => { object.castShadow = false; });
         setupStreetLights();
         setupDownloadedRoads();
+        setupRoadDividers();
         setupParkLawns();
         setupDownloadedLandscaping();
 
@@ -648,6 +649,46 @@
             layoutWorldGroup.add(roadRoot);
             if (renderer) renderer.shadowMap.needsUpdate = true;
         }, error => console.error('Cut-to-cut roads could not load:', error));
+    }
+
+    /**
+     * Place uniform instanced concrete road dividers along the exact center of every road segment.
+     */
+    function setupRoadDividers() {
+        const placements = window.AVATAR3_DIVIDER_PLACEMENTS;
+        if (!THREE.GLTFLoader || !window.AVATAR3_DIVIDER_B64 || !Array.isArray(placements) || !placements.length) return;
+        const bytes = Uint8Array.from(atob(window.AVATAR3_DIVIDER_B64), c => c.charCodeAt(0));
+        new THREE.GLTFLoader().parse(bytes.buffer, '', gltf => {
+            let sourceMesh = null;
+            gltf.scene.traverse(obj => { if (!sourceMesh && obj.isMesh) sourceMesh = obj; });
+            if (!sourceMesh || !sourceMesh.geometry) return;
+            const mat = Array.isArray(sourceMesh.material) ? sourceMesh.material[0] : sourceMesh.material;
+            if (mat) {
+                mat.fog = false;
+                if (mat.map && renderer) {
+                    mat.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+                    mat.map.needsUpdate = true;
+                }
+            }
+            const inst = new THREE.InstancedMesh(sourceMesh.geometry, mat, placements.length);
+            inst.name = 'RoadDividers';
+            inst.position.y = 0.052;
+            inst.castShadow = false;
+            inst.receiveShadow = true;
+            inst.renderOrder = 14;
+            const dummy = new THREE.Object3D();
+            for (let i = 0; i < placements.length; i++) {
+                const [x, z, yaw] = placements[i];
+                dummy.position.set(x, 0, z);
+                dummy.rotation.set(0, yaw, 0);
+                dummy.scale.set(1, 1, 1);
+                dummy.updateMatrix();
+                inst.setMatrixAt(i, dummy.matrix);
+            }
+            inst.instanceMatrix.needsUpdate = true;
+            layoutWorldGroup.add(inst);
+            if (renderer) renderer.shadowMap.needsUpdate = true;
+        }, error => console.error('Road dividers could not load:', error));
     }
 
     function setupParkLawns() {
