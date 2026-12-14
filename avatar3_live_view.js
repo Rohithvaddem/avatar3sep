@@ -608,7 +608,7 @@
         new THREE.GLTFLoader().parse(bytes.buffer, '', gltf => {
             const roadRoot = gltf.scene;
             roadRoot.name = 'DownloadedModularRoads';
-            roadRoot.position.y = 0.023;
+            roadRoot.position.y = 0.052;
             const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
             roadRoot.traverse(obj => {
                 if (!obj.isMesh) return;
@@ -620,12 +620,17 @@
                 mats.forEach(mat => {
                     if (!mat) return;
                     mat.fog = false;
-                    mat.polygonOffset = true;
-                    mat.polygonOffsetFactor = -3;
-                    mat.polygonOffsetUnits = -6;
+                    if (mat.name === 'decal1') {
+                        mat.polygonOffset = true;
+                        mat.polygonOffsetFactor = -2;
+                        mat.polygonOffsetUnits = -4;
+                    }
                     if (mat.map) {
                         mat.map.wrapS = THREE.RepeatWrapping;
                         mat.map.wrapT = THREE.RepeatWrapping;
+                        mat.map.minFilter = THREE.LinearMipmapLinearFilter;
+                        mat.map.magFilter = THREE.LinearFilter;
+                        mat.map.generateMipmaps = true;
                         mat.map.anisotropy = Math.min(8, maxAniso);
                         mat.map.needsUpdate = true;
                     }
@@ -1639,6 +1644,7 @@
                 const center = bounds.getCenter(new THREE.Vector3());
                 const dimensions = new THREE.Group();
                 dimensions.scale.set(2.05 / size.x, 1.35 / size.y, 4.7 / size.z);
+                dimensions.position.y = 0.05;
                 car.position.set(-center.x, -bounds.min.y, -center.z);
                 dimensions.add(car); heading.add(dimensions);
                 car.traverse(object => {

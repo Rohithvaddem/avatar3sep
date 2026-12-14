@@ -1,0 +1,523 @@
+import base64
+import io
+import json
+import math
+import struct
+from pathlib import Path
+import numpy as np
+from PIL import Image, ImageDraw
+
+REPO = Path(r"C:\aspirohith\avatar3sep")
+ROADS_PACK = Path(r"C:\Users\varsh\Downloads\large_modular_pack_of_russian_roads.glb")
+OUT_SCRATCH = Path(r"C:\Users\varsh\.gemini\antigravity\brain\cc594b11-554f-4ca4-84e0-cf237b6b702e\scratch")
+LAYOUT_W, LAYOUT_H = 250.0, 140.6
+
+
+def load_glb(path):
+    raw = Path(path).read_bytes()
+    pos = 12; doc = None; binary = b""
+    while pos < len(raw):
+        clen, ctype = struct.unpack("<II", raw[pos:pos + 8])
+        chunk = raw[pos + 8:pos + 8 + clen]
+        if ctype == 0x4E4F534A: doc = json.loads(chunk.decode("utf-8"))
+        elif ctype == 0x004E4942: binary = chunk
+        pos += 8 + clen
+    return doc, binary
+
+
+def acc_data(doc, binary, i):
+    a = doc["accessors"][i]; bv = doc["bufferViews"][a["bufferView"]]
+    off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+    dt = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}[a["componentType"]]
+    nc = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
+    cnt = a["count"]; stride = bv.get("byteStride")
+    sz = nc * np.dtype(dt).itemsize
+    if stride and stride != sz:
+        arr = np.zeros((cnt, nc), dtype=dt)
+        for k in range(cnt): arr[k] = np.frombuffer(binary[off + k * stride:off + k * stride + sz], dtype=dt)
+        return arr
+    arr = np.frombuffer(binary[off:off + cnt * sz], dtype=dt).copy()
+    return arr.reshape(-1, nc) if nc > 1 else arr
+
+
+def node_mat(node):
+    if "matrix" in node: return np.array(node["matrix"], dtype=np.float64).reshape(4, 4).T
+    M = np.eye(4, dtype=np.float64)
+    if "translation" in node: M[:3, 3] = node["translation"]
+    if "rotation" in node:
+        x, y, z, w = node["rotation"]
+        M[:3, :3] = np.array([
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ])
+    if "scale" in node: M[:3, :3] = M[:3, :3] @ np.diag(node["scale"])
+    return M
+
+
+def encode_pack_img(doc, binary, img_idx, max_dim=512, force_png=False, quality=84):
+    im_def = doc["images"][img_idx]
+    bv = doc["bufferViews"][im_def["bufferView"]]
+    raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
+    pil = Image.open(io.BytesIO(raw))
+    has_alpha = pil.mode in ("RGBA", "LA")
+    pil = pil.convert("RGBA" if (force_png or has_alpha) else "RGB")
+    if max(pil.size) > max_dim:
+        sc = max_dim / max(pil.size)
+        pil = pil.resize((max(4, int(round(pil.width * sc))), max(4, int(round(pil.height * sc)))), Image.LANCZOS)
+    buf = io.BytesIO()
+    if force_png or has_alpha:
+        pil.save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), "image/png"
+    pil.save(buf, format="JPEG", quality=quality, optimize=True)
+    return buf.getvalue(), "image/jpeg"
+
+
+class MeshBuilder:
+    def __init__(self):
+        # material_name -> {pos:[], nrm:[], uv:[], idx:[]}
+        self.buckets = {}
+
+    def add_mesh(self, mat_name, pos, nrm, uv, idx):
+        b = self.buckets.setdefault(mat_name, {"pos": [], "nrm": [], "uv": [], "idx": [], "off": 0})
+        off = b["off"]
+        b["pos"].append(np.asarray(pos, dtype=np.float32))
+        b["nrm"].append(np.asarray(nrm, dtype=np.float32))
+        b["uv"].append(np.asarray(uv, dtype=np.float32))
+        b["idx"].append(np.asarray(idx, dtype=np.uint32) + off)
+        b["off"] += len(pos)
+
+    def add_quad_xz(self, mat_name, pts4, uv4, y=0.0):
+        pos = [[p[0], y, p[1]] for p in pts4]
+        nrm = [[0.0, 1.0, 0.0]] * 4
+        # Determine winding so normal points +Y
+        p0, p1, p2 = pos[0], pos[1], pos[2]
+        ny = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2])
+        idx = [0, 1, 2, 0, 2, 3] if ny >= 0 else [0, 2, 1, 0, 3, 2]
+        self.add_mesh(mat_name, pos, nrm, uv4, idx)
+
+
+def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=True, cap_start=False, cap_end=False):
+    """
+    Sweep a continuous sharp or smoothly curved road with the Russian Road Pack's exact profile:
+    - Center asphalt roadway (`Road` if with_dashed else `RoadClear`) with dashed white center line
+    - Green grass verge tracks on BOTH sides (`grass`)
+    - Beveled concrete curbs (`bord`) + flat concrete footpaths (`material`) on BOTH outer sides!
+    Notice Y hierarchy ensures ZERO Z-fighting when zoomed out:
+      - Road asphalt: y = 0.000 (placed at ROAD_Y = 0.048 in world!)
+      - Green grass & sidewalk top: y = 0.036 (8.8cm total, crisp raised curb step!)
+    """
+    pts = np.asarray(pts_xz, dtype=np.float64)
+    n = len(pts)
+    if n < 2:
+        return
+
+    # Ratios derived cleanly from Russian road pack (total 4.6m -> asphalt 2.0m, grass 0.70m/side, sidewalk 0.60m/side)
+    # Slightly refine for 4.4m residential roads: asphalt 52%, grass 22% (11%/side), sidewalk+curb 26% (13%/side)
+    hw = total_width * 0.5
+    w_asph = total_width * 0.27    # +/- 27% = 54% asphalt (~2.38m on 4.4m road)
+    w_curb_in = w_asph + total_width * 0.025
+    w_grass_in = w_curb_in
+    w_grass_out = w_asph + total_width * 0.135  # 11% grass verge strip (~0.48m each side)
+    w_walk_out = hw                              # 9.5% outer concrete footpath (~0.42m each side)
+
+    # Compute smooth vertex tangents & mitered normals (miter capped so sharp bends never spike)
+    tangents = np.zeros((n, 2), dtype=np.float64)
+    normals = np.zeros((n, 2), dtype=np.float64)
+    cum_len = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        if i > 0:
+            cum_len[i] = cum_len[i - 1] + math.hypot(pts[i, 0] - pts[i - 1, 0], pts[i, 1] - pts[i - 1, 1])
+        if i == 0:
+            t = pts[1] - pts[0]
+        elif i == n - 1:
+            t = pts[-1] - pts[-2]
+        else:
+            t0 = pts[i] - pts[i - 1]; l0 = math.hypot(t0[0], t0[1]) or 1.0
+            t1 = pts[i + 1] - pts[i]; l1 = math.hypot(t1[0], t1[1]) or 1.0
+            t = t0 / l0 + t1 / l1
+        tl = math.hypot(t[0], t[1]) or 1.0
+        tx, tz = t[0] / tl, t[1] / tl
+        tangents[i] = [tx, tz]
+        # Right normal in XZ
+        normals[i] = [-tz, tx]
+
+    # Helper to extrude a symmetric or one-sided strip between lateral offsets o0..o1 at height y0..y1
+    def add_band(mat_name, o0, o1, y0, y1, u_scale=0.5, v0=0.0, v1=1.0):
+        pos, nrm, uv, idx = [], [], [], []
+        for i in range(n):
+            p = pts[i]
+            nx, nz = normals[i]
+            u = cum_len[i] * u_scale
+            pos.append([p[0] + nx * o0, y0, p[1] + nz * o0])
+            pos.append([p[0] + nx * o1, y1, p[1] + nz * o1])
+            nrm.extend([[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+            uv.extend([[u, v0], [u, v1]])
+        for i in range(n - 1):
+            a = i * 2; b = (i + 1) * 2
+            # Fix winding relative to tangent
+            pA, pB, pC = pos[a], pos[b], pos[b + 1]
+            ny = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2])
+            if ny >= 0:
+                idx.extend([a, b, b + 1, a, b + 1, a + 1])
+            else:
+                idx.extend([a, b + 1, b, a, a + 1, b + 1])
+        mb.add_mesh(mat_name, pos, nrm, uv, idx)
+
+    # 1. Asphalt roadway (-w_asph .. +w_asph at y = 0.000)
+    asph_mat = "Road" if with_dashed else "RoadClear"
+    add_band(asph_mat, -w_asph, +w_asph, 0.000, 0.000, u_scale=0.45, v0=0.0, v1=1.0)
+    # 2. Inner raised concrete curb bevel (-side and +side, y=0.000 -> 0.036)
+    add_band("bord", -w_curb_in, -w_asph, 0.036, 0.000, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("bord", +w_asph, +w_curb_in, 0.000, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    # 3. Green grass verge track on BOTH sides! (y = 0.036)
+    add_band("grass", -w_grass_out, -w_grass_in, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("grass", +w_grass_in, +w_grass_out, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    # 4. Concrete footpath / sidewalk on BOTH sides! (y = 0.037)
+    add_band("material", -w_walk_out, -w_grass_out, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("material", +w_grass_out, +w_walk_out, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
+
+    # Optional clean rounded semicircular end-cap (asphalt -> curb -> grass -> footpath)
+    def add_end_cap(center_pt, out_tx, out_tz):
+        steps = 12
+        # Fan from start angle to end angle covering semicircle pointing in (out_tx, out_tz)
+        ang_mid = math.atan2(out_tz, out_tx)
+        angs = np.linspace(ang_mid - math.pi / 2, ang_mid + math.pi / 2, steps + 1)
+        def add_fan(mat_n, r_in, r_out, y_in, y_out, uv_sc=0.4):
+            pos, nrm, uv, idx = [], [], [], []
+            for k, a in enumerate(angs):
+                ca, sa = math.cos(a), math.sin(a)
+                if r_in <= 1e-6:
+                    pos.append([center_pt[0], y_in, center_pt[1]])
+                    nrm.append([0, 1, 0]); uv.append([0.5, 0.5])
+                else:
+                    pos.append([center_pt[0] + ca * r_in, y_in, center_pt[1] + sa * r_in])
+                    nrm.append([0, 1, 0]); uv.append([(k / steps) * uv_sc * math.pi * r_in, 0.0])
+                pos.append([center_pt[0] + ca * r_out, y_out, center_pt[1] + sa * r_out])
+                nrm.append([0, 1, 0]); uv.append([(k / steps) * uv_sc * math.pi * r_out, 1.0])
+            for k in range(steps):
+                a = k * 2; b = (k + 1) * 2
+                pA, pB, pC = pos[a], pos[b], pos[b + 1]
+                ny = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2])
+                if ny >= 0: idx.extend([a, b, b + 1, a, b + 1, a + 1])
+                else: idx.extend([a, b + 1, b, a, a + 1, b + 1])
+            mb.add_mesh(mat_n, pos, nrm, uv, idx)
+
+        add_fan("RoadClear", 0.0, w_asph, 0.000, 0.000)
+        add_fan("bord", w_asph, w_curb_in, 0.000, 0.036)
+        add_fan("grass", w_grass_in, w_grass_out, 0.036, 0.036)
+        add_fan("material", w_grass_out, w_walk_out, 0.037, 0.037)
+
+    if cap_start:
+        add_end_cap(pts[0], -tangents[0, 0], -tangents[0, 1])
+    if cap_end:
+        add_end_cap(pts[-1], tangents[-1, 0], tangents[-1, 1])
+
+
+def sample_quad_bezier(p0, p1, p2, steps=14):
+    ts = np.linspace(0.0, 1.0, steps + 1)
+    pts = []
+    for t in ts:
+        mt = 1.0 - t
+        pts.append([
+            mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
+            mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
+        ])
+    return pts
+
+
+def extract_pack_junction(doc, binary, node_idx, target_width=4.4, cx=0.0, cz=0.0, yaw=0.0, z_shift=0.0):
+    """Extract an original 4-way or T-junction mesh normalized so arm total width == target_width, with crisp height layering."""
+    prims_out = {}  # mat_name -> (pos, nrm, uv, idx)
+    by_mat = {}
+
+    def walk(ni, M):
+        nd = doc["nodes"][ni]; M2 = M @ node_mat(nd)
+        if "mesh" in nd:
+            R = M2[:3, :3]
+            Nmat = np.linalg.inv(R).T if abs(np.linalg.det(R)) > 1e-12 else R
+            for p in doc["meshes"][nd["mesh"]]["primitives"]:
+                pts = acc_data(doc, binary, p["attributes"]["POSITION"]).astype(np.float64)
+                pw = ((R @ pts.T).T + M2[:3, 3]).astype(np.float32)
+                if "NORMAL" in p["attributes"]:
+                    nrm = acc_data(doc, binary, p["attributes"]["NORMAL"]).astype(np.float64)
+                    nw = (Nmat @ nrm.T).T; nw /= np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-8)
+                else:
+                    nw = np.tile([0.0, 1.0, 0.0], (len(pw), 1))
+                uv = acc_data(doc, binary, p["attributes"]["TEXCOORD_0"]).astype(np.float32)
+                idx = acc_data(doc, binary, p["indices"]).ravel().astype(np.uint32) if "indices" in p else np.arange(len(pw), dtype=np.uint32)
+                mname = doc["materials"][p["material"]].get("name", "Road1")
+                by_mat.setdefault(mname, []).append((pw, nw.astype(np.float32), uv, idx))
+        for c in nd.get("children", []):
+            walk(c, M2)
+
+    walk(node_idx, np.eye(4))
+    allp = np.vstack([p[0] for pl in by_mat.values() for p in pl])
+    mcx = float((allp[:, 0].min() + allp[:, 0].max()) / 2.0)
+    mcz = float((allp[:, 2].min() + allp[:, 2].max()) / 2.0)
+    min_y = float(allp[:, 1].min())
+    span_x = float(np.ptp(allp[:, 0]))
+    base_sc = 0.01 if span_x > 50.0 else 1.0
+    fit_sc = target_width / 4.6  # scale junction proportionally so 4.6m arms match our 4.4m roads seamlessly!
+
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    rotY = np.array([[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]], dtype=np.float64)
+
+    for mname, plist in by_mat.items():
+        ps, ns, us, ixs = [], [], [], []; off = 0
+        for P, N, U, I in plist:
+            P_loc = (P - np.array([mcx, min_y, mcz], dtype=np.float32)) * base_sc
+            if z_shift != 0.0:
+                P_loc[:, 2] += z_shift
+            # Apply uniform XZ fit scale and map Y cleanly to match our swept roads (asphalt 0.000, sidewalk/grass 0.036, decal 0.005)!
+            P_loc[:, 0] *= fit_sc
+            P_loc[:, 2] *= fit_sc
+            if mname in ("Road", "Road1"):
+                P_loc[:, 1] = 0.000
+            elif mname == "material_8":
+                P_loc[:, 1] = 0.002
+            elif mname == "decal1":
+                P_loc[:, 1] = 0.012
+            elif mname == "grass":
+                P_loc[:, 1] = 0.036
+            elif mname == "material":
+                P_loc[:, 1] = 0.037
+            elif mname == "bord":
+                P_loc[:, 1] = np.clip(P_loc[:, 1] * 0.95, 0.0, 0.038)
+            P_w = (rotY @ P_loc.T).T + np.array([cx, 0.0, cz], dtype=np.float64)
+            N_w = (rotY @ N.T).T
+            ps.append(P_w.astype(np.float32))
+            ns.append(N_w.astype(np.float32))
+            us.append(U)
+            ixs.append(I + off)
+            off += len(P)
+        out_name = "RoadClear" if mname == "material_8" else ("Road" if mname == "Road1" else mname)
+        prims_out[out_name] = (np.concatenate(ps), np.concatenate(ns), np.concatenate(us), np.concatenate(ixs))
+    return prims_out
+
+
+def main():
+    doc, binary = load_glb(ROADS_PACK)
+    mb = MeshBuilder()
+
+    VX = {"V0": -73.60, "V1": -57.65, "V2": -41.95, "V3": -25.95, "V4": -10.00, "V5": 5.90, "V6": 23.10, "V7": 41.10}
+    HZ = {"H1": -36.25, "H2": 18.45}
+    ROAD_W = 4.40
+    JSCALE = ROAD_W / 4.60
+    JARM = 4.30 * JSCALE  # exact arm reach of scaled Road4Way/RoadTJunction = 4.113m
+
+    # 1. Place crisp 4-Way & T-Junction modules (with sidewalks, grass verges, rounded curbs & crosswalks!)
+    # Note: Pack nodes -> 31: 'Plane.006' (Road4Way 8.6x8.6), 92: 'Plane.015' (RoadTJunction 8.6x6.6, bar at -1.0m)
+    # Use native target_width=5.1 on Diag T-junction so arm matches the 5.1m Diagonal Entrance Avenue!
+    diag_yaw = math.atan2(22.2, 43.6)  # ~0.471 rad matching Diag corridor cleanly
+    junction_specs = [
+        (31, VX["V1"], HZ["H1"], 0.0, 0.0, ROAD_W),
+        (31, VX["V2"], HZ["H1"], 0.0, 0.0, ROAD_W),
+        (31, VX["V2"], HZ["H2"], 0.0, 0.0, ROAD_W),
+        (31, VX["V3"], HZ["H2"], 0.0, 0.0, ROAD_W),
+        (31, VX["V4"], HZ["H2"], 0.0, 0.0, ROAD_W),
+        (31, VX["V5"], HZ["H2"], 0.0, 0.0, ROAD_W),
+        (31, VX["V6"], HZ["H2"], 0.0, 0.0, ROAD_W),
+        (31, VX["V7"], HZ["H2"], 0.0, 0.0, ROAD_W),  # 4-way at V7 x H2 seamlessly feeding Diag curve on East arm!
+        # T-junctions (z_shift=+1.0 aligns horizontal bar to z=0, stem points +Z):
+        (92, VX["V0"], HZ["H1"], math.pi, 1.0, ROAD_W),       # bar E-W on H1, stem North V0 (Park-4)
+        (92, VX["V1"], HZ["H2"], math.pi / 2, 1.0, ROAD_W),   # bar N-S on V1, stem East H2
+        (92, 73.6, 3.2, diag_yaw, 1.0, 5.45),                 # bar along Diagonal Avenue, stem SE down Plot 1 / Park-1!
+    ]
+    for node_idx, cx, cz, yaw, zsh, jw in junction_specs:
+        prims = extract_pack_junction(doc, binary, node_idx, target_width=jw, cx=cx, cz=cz, yaw=yaw, z_shift=zsh)
+        for mn, (P, N, U, I) in prims.items():
+            mb.add_mesh(mn, P, N, U, I)
+
+    DIAG_JARM = 4.30 * (5.45 / 4.60)
+    ux_d, uz_d = math.cos(diag_yaw), -math.sin(diag_yaw)
+    sx_d, sz_d = math.sin(diag_yaw), math.cos(diag_yaw)
+
+    # 2. Sweep continuous RAZOR-SHARP Straight Avenues (1 piece each -> ZERO tile seams or zoom-out cracks!)
+    straights = [
+        # V0 (Park-4 corridor): capped north -> T-junction H1
+        ([(VX["V0"], -56.6), (VX["V0"], HZ["H1"] - JARM)], True, False),
+        # V1: North cap to H1, H1 to H2, short capped Park-2 end south of H2
+        ([(VX["V1"], -56.6), (VX["V1"], HZ["H1"] - JARM)], True, False),
+        ([(VX["V1"], HZ["H1"] + JARM), (VX["V1"], HZ["H2"] - JARM)], False, False),
+        ([(VX["V1"], HZ["H2"] + JARM), (VX["V1"] + 0.3, 23.0)], False, True),
+        # V2: North cap to H1, H1 to H2, H2 to South cap
+        ([(VX["V2"], -56.6), (VX["V2"], HZ["H1"] - JARM)], True, False),
+        ([(VX["V2"], HZ["H1"] + JARM), (VX["V2"], HZ["H2"] - JARM)], False, False),
+        ([(VX["V2"], HZ["H2"] + JARM), (VX["V2"], 44.8)], False, True),
+        # V3: H1 curve end -> H2 -> South cap
+        ([(VX["V3"], -31.8), (VX["V3"], HZ["H2"] - JARM)], False, False),
+        ([(VX["V3"], HZ["H2"] + JARM), (VX["V3"], 53.0)], False, True),
+        # V4..V7 N-S avenues cleanly capped inside borders
+        ([(VX["V4"], -29.8), (VX["V4"], HZ["H2"] - JARM)], True, False),
+        ([(VX["V4"], HZ["H2"] + JARM), (VX["V4"], 56.2)], False, True),
+        ([(VX["V5"], -29.8), (VX["V5"], HZ["H2"] - JARM)], True, False),
+        ([(VX["V5"], HZ["H2"] + JARM), (VX["V5"], 54.6)], False, True),
+        ([(VX["V6"], -29.8), (VX["V6"], HZ["H2"] - JARM)], True, False),
+        ([(VX["V6"], HZ["H2"] + JARM), (VX["V6"], 50.0)], False, True),
+        ([(VX["V7"], -30.0), (VX["V7"], HZ["H2"] - JARM)], True, False),
+        ([(VX["V7"], HZ["H2"] + JARM), (VX["V7"], 45.2)], False, True),
+        # H1 segments: West Park-3/4 gate cap -> V0 -> V1 -> V2 -> H1->V3 curve-start
+        ([(-79.2, HZ["H1"]), (VX["V0"] - JARM, HZ["H1"])], True, False),
+        ([(VX["V0"] + JARM, HZ["H1"]), (VX["V1"] - JARM, HZ["H1"])], False, False),
+        ([(VX["V1"] + JARM, HZ["H1"]), (VX["V2"] - JARM, HZ["H1"])], False, False),
+        ([(VX["V2"] + JARM, HZ["H1"]), (-30.4, HZ["H1"])], False, False),
+        # H2 East-West Spine connecting V1..V2..V3..V4..V5..V6..V7
+        ([(VX["V1"] + JARM, HZ["H2"]), (VX["V2"] - JARM, HZ["H2"])], False, False),
+        ([(VX["V2"] + JARM, HZ["H2"]), (VX["V3"] - JARM, HZ["H2"])], False, False),
+        ([(VX["V3"] + JARM, HZ["H2"]), (VX["V4"] - JARM, HZ["H2"])], False, False),
+        ([(VX["V4"] + JARM, HZ["H2"]), (VX["V5"] - JARM, HZ["H2"])], False, False),
+        ([(VX["V5"] + JARM, HZ["H2"]), (VX["V6"] - JARM, HZ["H2"])], False, False),
+        ([(VX["V6"] + JARM, HZ["H2"]), (VX["V7"] - JARM, HZ["H2"])], False, False),
+    ]
+    for pts, cs, ce in straights:
+        sweep_polyline_road(mb, pts, total_width=ROAD_W, with_dashed=True, cap_start=cs, cap_end=ce)
+
+    # 3. SMOOTH CURVED TURNINGS (zero overlapping grass/footpath across intersections!)
+    # Curve A: Upper-mid H1 smoothly curving South into V3 (-25.95, -31.8) beside Plot 156/137!
+    curve_h1_v3 = sample_quad_bezier((-30.4, HZ["H1"]), (VX["V3"], HZ["H1"]), (VX["V3"], -31.8), steps=14)
+    sweep_polyline_road(mb, curve_h1_v3, total_width=ROAD_W, with_dashed=True, cap_start=False, cap_end=False)
+
+    # Curve B: East arm of V7xH2 4-way curving smoothly into Diagonal Entrance Avenue up to Diag T-junction (73.6, 3.2)!
+    diag_t_west = (73.6 - ux_d * DIAG_JARM, 3.2 - uz_d * DIAG_JARM)
+    curve_diag_w = sample_quad_bezier((VX["V7"] + JARM, HZ["H2"]), (47.8, 16.5), diag_t_west, steps=16)
+    sweep_polyline_road(mb, curve_diag_w, total_width=5.45, with_dashed=True, cap_start=False, cap_end=False)
+
+    # Diagonal Entrance Avenue East of T-junction up to East Entrance Gate!
+    diag_t_east = (73.6 + ux_d * DIAG_JARM, 3.2 + uz_d * DIAG_JARM)
+    sweep_polyline_road(mb, [diag_t_east, (91.6, -5.8)], total_width=5.45, with_dashed=True, cap_start=False, cap_end=True)
+
+    # Plot 1 / Park-1 divider stem extending seamlessly SE from Diag T-junction stem!
+    stub_start = (73.6 + sx_d * DIAG_JARM, 3.2 + sz_d * DIAG_JARM)
+    stub_end = (77.4, 11.4)
+    sweep_polyline_road(mb, [stub_start, stub_end], total_width=5.45, with_dashed=False, cap_start=False, cap_end=True)
+
+    # 4. Build downloaded_roads.glb & downloaded_roads_data.js
+    # Note pack image indices -> Road: 0, bord: 2, grass: 4, material: 6, decal1: 12, RoadClear (material_8): 13
+    img_map_spec = {
+        "Road": (0, False),
+        "RoadClear": (13, False),
+        "bord": (2, False),
+        "grass": (4, False),
+        "material": (6, False),
+        "decal1": (12, True),
+    }
+
+    bin_chunks = bytearray(); buffer_views = []; accessors = []
+    images = []; textures = []; materials = []; prims = []
+
+    def append_bytes(raw_b, tgt=None):
+        pad = (-len(bin_chunks)) % 4
+        if pad: bin_chunks.extend(b"\x00" * pad)
+        off = len(bin_chunks); bin_chunks.extend(raw_b)
+        bv = {"buffer": 0, "byteOffset": off, "byteLength": len(raw_b)}
+        if tgt: bv["target"] = tgt
+        idx = len(buffer_views); buffer_views.append(bv)
+        return idx
+
+    def add_acc(a, t, c, tgt, mm=False):
+        bvi = append_bytes(a.tobytes(), tgt)
+        acc = {"bufferView": bvi, "componentType": c, "count": int(len(a)), "type": t}
+        if mm: acc["min"] = [float(x) for x in a.min(0)]; acc["max"] = [float(x) for x in a.max(0)]
+        idx = len(accessors); accessors.append(acc); return idx
+
+    for mname, b in mb.buckets.items():
+        if not b["pos"]:
+            continue
+        pack_idx, is_png = img_map_spec.get(mname, (13, False))
+        img_bytes, mime = encode_pack_img(doc, binary, pack_idx, max_dim=512, force_png=is_png, quality=85)
+        tex_i = len(textures)
+        textures.append({"sampler": 0, "source": len(images)})
+        images.append({"bufferView": append_bytes(img_bytes), "mimeType": mime})
+
+        mat_i = len(materials)
+        mat_def = {
+            "name": mname,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else [0.92, 0.92, 0.92, 1.0],
+                "baseColorTexture": {"index": tex_i},
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.88,
+            },
+        }
+        if mname == "decal1":
+            mat_def["alphaMode"] = "MASK"
+            mat_def["alphaCutoff"] = 0.25
+        materials.append(mat_def)
+
+        P = np.concatenate(b["pos"], axis=0).astype(np.float32)
+        N = np.concatenate(b["nrm"], axis=0).astype(np.float32)
+        U = np.concatenate(b["uv"], axis=0).astype(np.float32)
+        I = np.concatenate(b["idx"], axis=0).astype(np.uint32)
+        prims.append({
+            "attributes": {
+                "POSITION": add_acc(P, "VEC3", 5126, 34962, True),
+                "NORMAL": add_acc(N, "VEC3", 5126, 34962),
+                "TEXCOORD_0": add_acc(U, "VEC2", 5126, 34962),
+            },
+            "indices": add_acc(I, "SCALAR", 5125, 34963),
+            "material": mat_i,
+        })
+        print(f"  Primitive {mname:10s}: verts={len(P):5d}, tris={len(I)//3:5d}")
+
+    if (-len(bin_chunks)) % 4:
+        bin_chunks.extend(b"\x00" * ((-len(bin_chunks)) % 4))
+    gltf = {
+        "asset": {"version": "2.0", "generator": "Avatar3SharpCurvedRoads"},
+        "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Avatar3Roads", "mesh": 0}],
+        "meshes": [{"name": "Avatar3Roads", "primitives": prims}],
+        "materials": materials,
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "images": images, "textures": textures,
+        "accessors": accessors, "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(bin_chunks)}],
+    }
+    jb = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    if (-len(jb)) % 4:
+        jb += b" " * ((-len(jb)) % 4)
+    glb = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(jb) + 8 + len(bin_chunks)) + struct.pack("<II", len(jb), 0x4E4F534A) + jb + struct.pack("<II", len(bin_chunks), 0x004E4942) + bytes(bin_chunks)
+    (REPO / "downloaded_roads.glb").write_bytes(glb)
+    (REPO / "downloaded_roads_data.js").write_text(
+        f"// Sharp straight avenues, smooth curved turnings, footpaths & grass verges\nwindow.AVATAR3_ROADS_B64 = '{base64.b64encode(glb).decode('ascii')}';\n",
+        encoding="utf-8",
+    )
+    print(f"Wrote downloaded_roads.glb ({len(glb)/1024:.1f} KB) & downloaded_roads_data.js")
+
+    # 5. Raster top-down verification preview directly over avatar3_texture_data.js!
+    import re
+    tex_js = (REPO / "avatar3_texture_data.js").read_text(encoding="utf-8")
+    raw_webp = base64.b64decode(re.search(r"base64,([A-Za-z0-9+/=]+)", tex_js).group(1))
+    pil_bg = Image.open(io.BytesIO(raw_webp)).convert("RGB")
+    W, H = pil_bg.size
+    draw = ImageDraw.Draw(pil_bg, "RGBA")
+    def w2p(x, z): return ((x / LAYOUT_W + 0.5) * (W - 1), (z / LAYOUT_H + 0.5) * (H - 1))
+
+    mat_preview_cols = {
+        "material": (205, 203, 198, 225),
+        "grass": (82, 138, 52, 230),
+        "bord": (165, 165, 160, 235),
+        "RoadClear": (62, 64, 68, 235),
+        "Road": (52, 54, 58, 235),
+        "decal1": (240, 220, 90, 220),
+    }
+    for mname in ("material", "grass", "bord", "RoadClear", "Road", "decal1"):
+        if mname not in mb.buckets: continue
+        b = mb.buckets[mname]
+        P = np.concatenate(b["pos"], axis=0)
+        I = np.concatenate(b["idx"], axis=0).reshape(-1, 3)
+        col = mat_preview_cols[mname]
+        for tri in I:
+            pts_tri = [w2p(P[k, 0], P[k, 2]) for k in tri]
+            draw.polygon(pts_tri, fill=col)
+
+    pil_bg.resize((1500, 844), Image.LANCZOS).save(OUT_SCRATCH / "sharp_roads_overview.png")
+    grid = Image.new("RGB", (1400, 900))
+    for i, box in enumerate([(200, 40, 820, 520), (360, 350, 960, 920), (520, 820, 1120, 1340), (1680, 540, 2320, 1080)]):
+        grid.paste(pil_bg.crop(box).resize((680, 430), Image.LANCZOS), ((i % 2) * 700 + 10, (i // 2) * 450 + 10))
+    grid.save(OUT_SCRATCH / "sharp_roads_zooms.png")
+    print("Saved sharp_roads_overview.png & sharp_roads_zooms.png")
+
+
+if __name__ == "__main__":
+    main()
