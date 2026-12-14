@@ -298,7 +298,7 @@
         // 1. Scene - Sleek transparent 3D viewport (No solid background)
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0xb8d5ed);
-        scene.fog = new THREE.Fog(0xb8d5ed, 2400, 5200);
+        scene.fog = new THREE.Fog(0xb8d5ed, 4000, 9000);
 
         // 2. Camera
         camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 4000);
@@ -350,6 +350,7 @@
         if (singleCarMesh) singleCarMesh.traverse(object => { object.castShadow = false; });
         setupStreetLights();
         setupDownloadedRoads();
+        setupParkLawns();
         setupDownloadedLandscaping();
 
         // 11. Highlight Beacon
@@ -380,10 +381,10 @@
      * Setup Sun & Ambient Lighting
      */
     function setupLighting() {
-        lights.ambient = new THREE.AmbientLight(0xffffff, 0.55);
+        lights.ambient = new THREE.AmbientLight(0xffffff, 0.38);
         scene.add(lights.ambient);
 
-        lights.sun = new THREE.DirectionalLight(0xffffff, 0.95);
+        lights.sun = new THREE.DirectionalLight(0xffffff, 0.72);
         lights.sun.position.set(120, 220, 100);
         lights.sun.castShadow = true;
         lights.sun.shadow.mapSize.width = 2048;
@@ -398,7 +399,7 @@
         lights.sun.shadow.bias = -0.0004;
         scene.add(lights.sun);
 
-        lights.hemi = new THREE.HemisphereLight(0x87ceeb, 0x1e293b, 0.35);
+        lights.hemi = new THREE.HemisphereLight(0x87ceeb, 0x1e293b, 0.22);
         scene.add(lights.hemi);
     }
 
@@ -406,20 +407,20 @@
         currentLightingMode = mode;
         if (renderer) renderer.shadowMap.needsUpdate = true;
         const palette = {
-            day: { sky: 0xb8d5ed, ground: 0xffffff, hemi: .35 },
-            sunset: { sky: 0xd98665, ground: 0xffb176, hemi: .25 },
+            day: { sky: 0xb8d5ed, ground: 0xffffff, hemi: .22 },
+            sunset: { sky: 0xd98665, ground: 0xffb176, hemi: .20 },
             night: { sky: 0x071323, ground: 0x354c78, hemi: .12 }
-        }[mode] || { sky: 0xb8d5ed, ground: 0xffffff, hemi: .35 };
+        }[mode] || { sky: 0xb8d5ed, ground: 0xffffff, hemi: .22 };
         scene.background = new THREE.Color(palette.sky);
-        scene.fog = new THREE.Fog(palette.sky, 2400, 5200);
+        scene.fog = new THREE.Fog(palette.sky, 4000, 9000);
         lights.hemi.intensity = palette.hemi;
         lights.hemi.color.set(palette.sky);
 
         if (mode === 'day') {
-            lights.sun.intensity = 0.95;
+            lights.sun.intensity = 0.72;
             lights.sun.color.set(0xffffff);
             lights.sun.position.set(120, 220, 100);
-            lights.ambient.intensity = 0.55;
+            lights.ambient.intensity = 0.38;
             lights.ambient.color.set(0xffffff);
             if (headlightMat) headlightMat.emissiveIntensity = 1.0;
             if (taillightMat) taillightMat.emissiveIntensity = 1.0;
@@ -738,162 +739,281 @@
         }, error => console.error('Downloaded roads could not load:', error));
     }
 
+    function createGrassTurfTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#3a7a38';
+        ctx.fillRect(0, 0, 256, 256);
+        // Subtle natural mowed turf stripes & fine blade texture
+        for (let x = 0; x < 256; x += 32) {
+            ctx.fillStyle = (x / 32) % 2 === 0 ? 'rgba(68, 138, 62, 0.25)' : 'rgba(42, 95, 40, 0.22)';
+            ctx.fillRect(x, 0, 32, 256);
+        }
+        for (let i = 0; i < 3200; i++) {
+            const gx = (i * 73) % 256;
+            const gy = (i * 137) % 256;
+            ctx.fillStyle = i % 3 === 0 ? '#4e9144' : i % 3 === 1 ? '#2d632b' : '#3d8038';
+            ctx.fillRect(gx, gy, 2, 3);
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(0.18, 0.18);
+        if (THREE.sRGBEncoding) tex.encoding = THREE.sRGBEncoding;
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    function setupParkLawns() {
+        const lawnGroup = new THREE.Group();
+        lawnGroup.name = 'ParkGreenLawns';
+        layoutWorldGroup.add(lawnGroup);
+
+        const grassMat = new THREE.MeshLambertMaterial({
+            map: createGrassTurfTexture(),
+            fog: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -4,
+            polygonOffsetUnits: -8
+        });
+
+        // Cover only the 4 painted park graphics & text labels cleanly while leaving roads/plots untouched
+        const parkPolys = [
+            // Park-1 (East entrance garden)
+            [[76.8, 2.5], [90.8, -3.5], [91.0, 9.8], [80.6, 13.8], [76.8, 7.6]],
+            // Park-2 (SW garden)
+            [[-60.8, 23.0], [-44.6, 23.0], [-44.6, 46.8], [-49.8, 45.2], [-54.8, 41.2], [-59.5, 34.5]],
+            // Park-3 (West playground park)
+            [[-77.8, -33.8], [-59.9, -33.8], [-59.9, 15.6], [-64.8, 15.6], [-71.2, -1.5], [-76.2, -20.5]],
+            // Park-4 (NW pocket park)
+            [[-94.0, -59.2], [-75.3, -59.2], [-75.3, -38.4], [-81.2, -38.4], [-88.2, -49.5]]
+        ];
+
+        parkPolys.forEach((pts, idx) => {
+            const shape = new THREE.Shape();
+            // Shape lies in XY; after rotation.x = -PI/2, world X = X and world Z = -Y
+            pts.forEach(([x, z], i) => {
+                if (i === 0) shape.moveTo(x, -z);
+                else shape.lineTo(x, -z);
+            });
+            shape.closePath();
+            const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), grassMat);
+            mesh.name = 'ParkLawn-' + (idx + 1);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.y = 0.024;
+            mesh.receiveShadow = true;
+            mesh.castShadow = false;
+            lawnGroup.add(mesh);
+        });
+
+        // Clean stone paths, circular patios, safety mats & Park-2 water pond inside the parks
+        const stoneMat = new THREE.MeshLambertMaterial({ color: 0xd6cfc2, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+        const playMat = new THREE.MeshLambertMaterial({ color: 0xc26d47, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+        const pondRimMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+        const pondWaterMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+
+        function addFlatDisc(mat, x, z, radius, y = 0.032) {
+            const m = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), mat);
+            const propM = metricPropMatrix(new THREE.Vector3(x, y, z), 0, 1);
+            m.matrixAutoUpdate = false;
+            m.matrix.copy(propM.multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2)));
+            m.receiveShadow = true;
+            lawnGroup.add(m);
+        }
+
+        function addPathStrip(x0, z0, x1, z1, width = 1.1) {
+            const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+            const geo = new THREE.PlaneGeometry(len, width);
+            const m = new THREE.Mesh(geo, stoneMat);
+            m.position.set((x0 + x1) / 2, 0.030, (z0 + z1) / 2);
+            m.rotation.set(-Math.PI / 2, 0, Math.atan2(-dz, dx), 'YXZ');
+            m.receiveShadow = true;
+            lawnGroup.add(m);
+        }
+
+        // Park-3 east stone promenade & rubber safety mats under playground stations
+        addPathStrip(-62.2, -31.5, -62.2, 12.5, 1.35);
+        addFlatDisc(playMat, -69.0, -25.8, 2.35);
+        addFlatDisc(playMat, -66.8, -16.2, 2.60);
+        addFlatDisc(playMat, -67.8, -7.8, 2.45);
+        addFlatDisc(playMat, -65.8, 2.0, 2.00);
+
+        // Park-2 circular patio plaza under gazebo, garden path & natural pond
+        addFlatDisc(stoneMat, -54.2, 29.8, 2.25);
+        addFlatDisc(playMat, -49.2, 26.8, 1.80);
+        addFlatDisc(pondRimMat, -53.2, 38.2, 3.00, 0.029);
+        addFlatDisc(pondWaterMat, -53.2, 38.2, 2.60, 0.033);
+
+        // Park-1 central gazebo patio & walkway
+        addFlatDisc(stoneMat, 84.2, 6.2, 2.25);
+
+        // Park-4 playground mats & east bench strip
+        addFlatDisc(playMat, -83.4, -52.5, 2.10);
+        addFlatDisc(playMat, -80.2, -44.8, 1.85);
+    }
+
     function addParkPlayEquipment(parent) {
         const playGroup = new THREE.Group();
         playGroup.name = 'ParkPlayEquipment';
         parent.add(playGroup);
 
         const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.5 });
-        const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
-        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
-        const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.35 });
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
-        const sandMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.95 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.65 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 });
+        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 });
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+        const sandMat = new THREE.MeshStandardMaterial({ color: 0xe7d294, roughness: 0.95 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.72 });
 
         function mountEquip(localGroup, x, z, yaw, scale = 1) {
             const holder = new THREE.Group();
-            const m = metricPropMatrix(new THREE.Vector3(x, 0.10, z), yaw, scale);
+            const m = metricPropMatrix(new THREE.Vector3(x, 0.035, z), yaw, scale);
             holder.matrixAutoUpdate = false;
             holder.matrix.copy(m);
             holder.add(localGroup);
             playGroup.add(holder);
         }
 
-        function addSwingSet(x, z, yaw) {
+        function addSegment(group, x0, y0, z0, x1, y1, z1, r, mat) {
+            const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1);
+            const len = a.distanceTo(b);
+            const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+            mesh.position.copy(a).add(b).multiplyScalar(0.5);
+            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+            group.add(mesh);
+        }
+
+        function addSwingSet(x, z, yaw, scale = 0.92) {
             const g = new THREE.Group();
-            const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8), poleMat);
-            bar.rotation.z = Math.PI / 2;
-            bar.position.y = 2.15;
-            g.add(bar);
-            [-1.5, 1.5].forEach(lx => {
-                [-0.75, 0.75].forEach(lz => {
-                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 2.35, 8), redMat);
-                    leg.position.set(lx, 1.08, lz * 0.5);
-                    leg.rotation.x = lz > 0 ? 0.34 : -0.34;
-                    g.add(leg);
-                });
+            const topY = 1.75, halfW = 1.25, legZ = 0.68;
+            addSegment(g, -halfW - 0.1, topY, 0, halfW + 0.1, topY, 0, 0.045, poleMat);
+            [-halfW, halfW].forEach(lx => {
+                addSegment(g, lx, topY, 0, lx, 0, -legZ, 0.04, redMat);
+                addSegment(g, lx, topY, 0, lx, 0, legZ, 0.04, redMat);
             });
-            [-0.55, 0.55].forEach(sx => {
-                [-0.18, 0.18].forEach(cx => {
-                    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.55, 6), poleMat);
-                    chain.position.set(sx + cx, 1.38, 0);
-                    g.add(chain);
-                });
-                const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.24), yellowMat);
-                seat.position.set(sx, 0.60, 0);
+            [-0.45, 0.45].forEach(sx => {
+                [-0.16, 0.16].forEach(cx => addSegment(g, sx + cx, topY, 0, sx + cx, 0.48, 0, 0.012, poleMat));
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.22), yellowMat);
+                seat.position.set(sx, 0.48, 0);
                 g.add(seat);
             });
-            mountEquip(g, x, z, yaw, 1.05);
+            mountEquip(g, x, z, yaw, scale);
         }
 
         function addSlideTower(x, z, yaw) {
             const g = new THREE.Group();
-            const deck = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 1.4), woodMat);
-            deck.position.y = 1.25;
+            const deckY = 1.0, half = 0.55;
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.09, 1.15), woodMat);
+            deck.position.y = deckY;
             g.add(deck);
-            [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62]].forEach(([px, pz]) => {
-                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 8), poleMat);
-                post.position.set(px, 1.3, pz);
-                g.add(post);
+            [[-half, -half], [half, -half], [-half, half], [half, half]].forEach(([px, pz]) => {
+                addSegment(g, px, 0, pz, px, 2.05, pz, 0.04, woodMat);
             });
-            const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.85, 4), yellowMat);
-            canopy.position.y = 2.98;
+            // Side safety rails on deck
+            [-half, half].forEach(rx => addSegment(g, rx, deckY + 0.42, -half, rx, deckY + 0.42, half, 0.025, yellowMat));
+            const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.98, 0.65, 4), roofMat);
+            canopy.position.y = 2.35;
             canopy.rotation.y = Math.PI / 4;
             g.add(canopy);
-            // Slide chute extending forward (+Z)
-            const slide = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 2.1), blueMat);
-            slide.position.set(0, 0.65, 1.55);
-            slide.rotation.x = 0.56;
-            g.add(slide);
-            // Steps on opposite side (-Z)
+            // Connected slide chute extending forward (+Z) from deck edge (0.55, 1.0) down to (1.95, 0.05)
+            const sDx = 1.95 - 0.52, sDy = deckY - 0.05;
+            const sLen = Math.hypot(sDx, sDy);
+            const sPitch = Math.atan2(sDy, sDx);
+            const chute = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, sLen), blueMat);
+            chute.position.set(0, (deckY + 0.05) / 2, (0.52 + 1.95) / 2);
+            chute.rotation.x = sPitch;
+            g.add(chute);
+            [-0.24, 0.24].forEach(sx => addSegment(g, sx, deckY + 0.06, 0.52, sx, 0.09, 1.95, 0.025, yellowMat));
+            // Connected staircase with stringers on (-Z) from (-1.35, 0) up to (-0.52, deckY)
+            [-0.24, 0.24].forEach(sx => addSegment(g, sx, 0, -1.35, sx, deckY, -0.52, 0.025, redMat));
             for (let i = 0; i < 4; i++) {
-                const rung = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.16), redMat);
-                rung.position.set(0, 0.3 + i * 0.28, -0.78);
+                const f = (i + 0.5) / 4;
+                const rung = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.045, 0.16), woodMat);
+                rung.position.set(0, f * deckY, -1.35 + f * (1.35 - 0.52));
                 g.add(rung);
             }
-            mountEquip(g, x, z, yaw, 1.0);
+            mountEquip(g, x, z, yaw, 0.95);
         }
 
-        function addSeesawAndSandbox(x, z, yaw, withSandbox) {
+        function addSeesaw(x, z, yaw, scale = 0.9) {
             const g = new THREE.Group();
-            if (withSandbox) {
-                const rim = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.22, 2.2), woodMat);
-                rim.position.set(0, 0.11, -1.35);
-                g.add(rim);
-                const sand = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 1.85), sandMat);
-                sand.position.set(0, 0.16, -1.35);
-                g.add(sand);
-            }
-            const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.52, 8), poleMat);
-            pivot.position.set(0, 0.26, withSandbox ? 0.65 : 0);
+            const pivotH = 0.42, tilt = 0.20;
+            const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.16, pivotH, 8), poleMat);
+            pivot.position.y = pivotH / 2;
             g.add(pivot);
-            const plank = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.32), redMat);
-            plank.position.set(0, 0.54, withSandbox ? 0.65 : 0);
-            plank.rotation.z = 0.20;
-            g.add(plank);
-            [-1.15, 1.15].forEach((hx, idx) => {
-                const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.32, 6), yellowMat);
-                handle.position.set(hx, 0.72 + (idx ? 0.22 : -0.22), withSandbox ? 0.65 : 0);
-                g.add(handle);
+            const boardGroup = new THREE.Group();
+            boardGroup.position.y = pivotH;
+            boardGroup.rotation.z = tilt;
+            boardGroup.add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.065, 0.26), redMat));
+            [-0.95, 0.95].forEach(hx => {
+                const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 6), yellowMat);
+                handle.position.set(hx, 0.12, 0);
+                boardGroup.add(handle);
             });
-            mountEquip(g, x, z, yaw, 1.0);
+            g.add(boardGroup);
+            mountEquip(g, x, z, yaw, scale);
+        }
+
+        function addSandbox(x, z, yaw) {
+            const g = new THREE.Group();
+            const rim = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.18, 1.55), woodMat);
+            rim.position.y = 0.09;
+            g.add(rim);
+            const sand = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.14, 1.28), sandMat);
+            sand.position.y = 0.12;
+            g.add(sand);
+            mountEquip(g, x, z, yaw, 0.95);
         }
 
         function addMerryGoRound(x, z) {
             const g = new THREE.Group();
-            const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.18, 0.12, 16), yellowMat);
-            disc.position.y = 0.20;
+            const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.0, 0.10, 20), yellowMat);
+            disc.position.y = 0.12;
             g.add(disc);
-            const center = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.9, 10), poleMat);
-            center.position.y = 0.55;
-            g.add(center);
+            addSegment(g, 0, 0.12, 0, 0, 0.78, 0, 0.08, poleMat);
             for (let i = 0; i < 4; i++) {
                 const a = (i * Math.PI) / 2;
-                const rail = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.05), redMat);
-                rail.position.set(Math.cos(a) * 0.5, 0.78, Math.sin(a) * 0.5);
-                rail.rotation.y = -a;
-                g.add(rail);
-                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.56, 6), blueMat);
-                post.position.set(Math.cos(a) * 0.94, 0.50, Math.sin(a) * 0.94);
-                g.add(post);
+                const rx = Math.cos(a) * 0.80, rz = Math.sin(a) * 0.80;
+                addSegment(g, rx, 0.16, rz, rx, 0.68, rz, 0.028, blueMat);
+                addSegment(g, rx, 0.68, rz, 0, 0.68, 0, 0.028, redMat);
             }
-            mountEquip(g, x, z, 0, 1.05);
+            mountEquip(g, x, z, 0, 0.95);
         }
 
         function addParkGazebo(x, z, yaw) {
             const g = new THREE.Group();
-            const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.85, 0.14, 6), woodMat);
-            pad.position.y = 0.07;
+            const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.62, 0.10, 6), woodMat);
+            pad.position.y = 0.05;
             g.add(pad);
             for (let i = 0; i < 6; i++) {
                 const a = (i * Math.PI) / 3;
-                const col = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.25, 8), poleMat);
-                col.position.set(Math.cos(a) * 1.45, 1.18, Math.sin(a) * 1.45);
-                g.add(col);
+                addSegment(g, Math.cos(a) * 1.32, 0.08, Math.sin(a) * 1.32, Math.cos(a) * 1.32, 2.05, Math.sin(a) * 1.32, 0.055, poleMat);
             }
-            const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.95, 6), roofMat);
-            roof.position.y = 2.75;
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(1.88, 0.82, 6), roofMat);
+            roof.position.y = 2.45;
             g.add(roof);
-            mountEquip(g, x, z, yaw, 0.95);
+            mountEquip(g, x, z, yaw, 0.92);
         }
 
-        // Park-3 West Playground (aligned cleanly onto painted pads on Avatar 3 layout!)
-        addSwingSet(-67.2, -26.8, 0.30);
-        addSlideTower(-65.2, -17.5, Math.PI / 2);
-        addSeesawAndSandbox(-65.5, -9.0, 0.25, true);
-        addMerryGoRound(-62.5, 0.2);
+        // Park-3 Main Playground
+        addSwingSet(-69.0, -25.8, 0.22, 0.92);
+        addSlideTower(-66.8, -16.2, Math.PI / 2);
+        addSandbox(-70.2, -9.2, 0.20);
+        addSeesaw(-66.2, -7.2, 0.15, 0.92);
+        addMerryGoRound(-65.8, 2.0);
 
-        // Park-2 Pond Garden & Playground
-        addSeesawAndSandbox(-49.5, 27.5, -0.4, false);
-        addParkGazebo(-53.5, 30.8, 0.4);
+        // Park-2 Pond Garden & Gazebo
+        addSeesaw(-49.2, 26.8, -0.35, 0.85);
+        addParkGazebo(-54.2, 29.8, 0.40);
 
-        // Park-1 Entrance Garden Gazebo
-        addParkGazebo(84.8, 6.2, -0.45);
+        // Park-1 Welcome Gazebo
+        addParkGazebo(84.2, 6.2, -0.45);
 
-        // Park-4 Northwest Play Corner
-        addSeesawAndSandbox(-82.5, -52.0, 0.65, false);
-        addSwingSet(-79.5, -45.5, 0.65);
+        // Park-4 NW Pocket Playground
+        addSwingSet(-83.4, -52.5, 0.55, 0.80);
+        addSeesaw(-80.2, -44.8, 0.55, 0.82);
     }
 
     function setupDownloadedLandscaping() {
@@ -937,46 +1057,54 @@
             sampleChainEvenly(northEastBorder, 4.4);
             sampleChainEvenly(southWestBorder, 4.4);
 
-            // Evenly spaced Park Trees & Park Benches across all 4 Parks
+            // Balanced Park Trees & Walkway Benches framing all 4 green parks cleanly
+            const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
             const parks = [
                 {
                     name: 'Park-1',
-                    trees: [[79.8, 11.2], [89.4, 7.0], [89.0, 1.8], [80.6, 4.4]],
-                    benches: [[81.2, 6.6, -0.45], [88.0, 3.6, -0.45], [84.6, 8.8, 2.69]]
+                    trees: [[79.4, 11.4], [89.2, 7.6], [89.2, 1.4], [79.8, 3.6]],
+                    benches: [[80.6, 6.6, -0.45], [87.8, 4.0, -0.45], [84.4, 9.2, 2.69]]
                 },
                 {
                     name: 'Park-2',
-                    trees: [[-59.5, 25.5], [-54.8, 24.8], [-58.5, 32.0], [-54.0, 41.2], [-49.2, 42.6], [-47.2, 37.5]],
-                    benches: [[-56.0, 28.4, 0.80], [-53.2, 31.4, 0.80], [-50.4, 34.4, 0.80], [-47.8, 30.8, -2.35]]
+                    trees: [[-58.8, 25.0], [-47.0, 24.6], [-58.0, 32.0], [-47.0, 44.0], [-51.0, 43.2]],
+                    benches: [[-56.8, 30.8, 0.70], [-50.0, 32.8, -2.35], [-48.5, 39.2, -2.35]]
                 },
                 {
                     name: 'Park-3',
-                    trees: [[-75.5, -30.5], [-63.5, -31.0], [-73.2, -20.0], [-71.5, -10.5], [-69.0, -1.5], [-65.5, 8.5], [-62.5, 12.2]],
-                    benches: [[-62.6, -25.0, Math.PI / 2], [-62.2, -16.0, Math.PI / 2], [-61.8, -7.0, Math.PI / 2], [-61.4, 2.0, Math.PI / 2], [-70.8, -22.2, 0.30]]
+                    trees: [[-75.2, -31.2], [-64.0, -31.5], [-73.5, -21.0], [-72.2, -13.5], [-68.8, -1.5], [-64.2, 11.5]],
+                    benches: [[-62.2, -24.5, Math.PI / 2], [-62.2, -14.5, Math.PI / 2], [-62.2, -4.5, Math.PI / 2], [-62.2, 5.5, Math.PI / 2]]
                 },
                 {
                     name: 'Park-4',
-                    trees: [[-90.5, -56.5], [-85.5, -56.5], [-80.5, -56.5], [-86.5, -49.5], [-82.5, -44.5]],
-                    benches: [[-85.0, -52.5, 0.65], [-81.5, -48.5, 0.65], [-78.5, -51.8, -2.50]]
+                    trees: [[-90.0, -56.5], [-85.5, -56.8], [-80.5, -56.8], [-85.0, -45.0]],
+                    benches: [[-77.6, -53.0, -Math.PI / 2], [-77.6, -48.5, -Math.PI / 2]]
                 }
             ];
             parks.forEach(park => park.trees.forEach(([x, z], index) => placements.push({
-                position: new THREE.Vector3(x, 0.08, z),
+                position: new THREE.Vector3(x, 0.04, z),
                 height: 3.9 + (index % 3) * 0.35,
                 yaw: index * 1.9
             })));
 
             trees.traverse(obj => {
-                if (obj.isMesh && obj.material && String(obj.material.name || '').toLowerCase().includes('leav')) {
-                    obj.material.alphaTest = 0.38;
+                if (!obj.isMesh || !obj.material) return;
+                obj.material.fog = false;
+                if (obj.material.map) {
+                    obj.material.map.anisotropy = Math.min(8, maxAniso);
+                    obj.material.map.needsUpdate = true;
+                }
+                if (String(obj.material.name || '').toLowerCase().includes('leav')) {
+                    obj.material.alphaTest = 0.26;
                     obj.material.side = THREE.DoubleSide;
                 }
             });
             instanceLandscapeModel(trees, placements, landscaping, 'BorderAndParkTrees');
 
             const benchPlacements = parks.flatMap(park => park.benches.map(([x, z, yaw]) => ({
-                position: new THREE.Vector3(x, 0.12, z), yaw, width: 1.9, park: park.name
+                position: new THREE.Vector3(x, 0.04, z), yaw, width: 1.85, park: park.name
             })));
+            bench.traverse(obj => { if (obj.isMesh && obj.material) obj.material.fog = false; });
             instanceLandscapeModel(bench, benchPlacements, landscaping, 'ParkBenches');
 
             addParkPlayEquipment(landscaping);
@@ -1277,6 +1405,7 @@
                 object.material = object.material.clone();
                 // Only far LOD uses planar faces; optimized & full luxury villas keep crisp smooth shading.
                 object.material.flatShading = object.userData.farHouse === true;
+                object.material.fog = false;
                 object.castShadow = true;
                 object.receiveShadow = true;
                 object.userData.sharedHouseGeometry = true;

@@ -375,11 +375,15 @@ def remap_materials(doc, binary, used_mat_indices, max_img_dim=512, tex_mode="fu
             lin_rgb = np.power(np.clip(mean_srgb, 0.0, 1.0), 2.2)
             base_f = new_pbr["baseColorFactor"] if "baseColorFactor" in pbr else [1.0, 1.0, 1.0, 1.0]
             new_pbr["baseColorFactor"] = [
-                float(lin_rgb[0] * base_f[0]),
-                float(lin_rgb[1] * base_f[1]),
-                float(lin_rgb[2] * base_f[2]),
+                float(min(0.62, lin_rgb[0] * base_f[0])),
+                float(min(0.60, lin_rgb[1] * base_f[1])),
+                float(min(0.58, lin_rgb[2] * base_f[2])),
                 float(base_f[3] if len(base_f) > 3 else 1.0),
             ]
+        elif tex_mode == "none":
+            # Clamp untextured bright white trims (e.g. 02_-_Default roof) to warm limestone so zenith sun doesn't clip to #ffffff
+            bf = list(new_pbr["baseColorFactor"])
+            new_pbr["baseColorFactor"] = [min(0.64, bf[0]), min(0.62, bf[1]), min(0.60, bf[2]), bf[3] if len(bf) > 3 else 1.0]
         if tex_mode == "full":
             for tex_field in ("normalTexture", "metallicRoughnessTexture", "occlusionTexture", "emissiveTexture"):
                 if tex_field in orig and "index" in orig[tex_field]:
@@ -516,20 +520,24 @@ def build_tree():
             arr_leaf = np.array(pil_leaf, dtype=np.float32)
             rgb = arr_leaf[:, :, :3]
             luma = rgb.mean(axis=2, keepdims=True)
-            sat = np.clip(luma + (rgb - luma) * 1.65, 0, 255)
-            sat[:, :, 0] *= 0.46
-            sat[:, :, 1] *= 0.86
-            sat[:, :, 2] *= 0.42
+            sat = np.clip(luma + (rgb - luma) * 1.75, 0, 255)
+            sat[:, :, 0] *= 0.36
+            sat[:, :, 1] *= 0.72
+            sat[:, :, 2] *= 0.30
+            alpha_ch = arr_leaf[:, :, 3]
+            # Fill transparent padding with matching dark forest green to prevent white/black bilinear mipmap halos at distance
+            transparent_mask = alpha_ch < 24
+            sat[transparent_mask] = [32.0, 74.0, 28.0]
             arr_leaf[:, :, :3] = np.clip(sat, 0, 255)
             buf_leaf = io.BytesIO()
             Image.fromarray(arr_leaf.astype(np.uint8), "RGBA").save(buf_leaf, format="PNG", optimize=True)
             imgs[l_img_idx] = (buf_leaf.getvalue(), "image/png")
 
-            mats[mat_map[mi]]["pbrMetallicRoughness"]["baseColorFactor"] = [0.72, 0.96, 0.62, 1.0]
-            mats[mat_map[mi]]["pbrMetallicRoughness"]["roughnessFactor"] = 0.92
+            mats[mat_map[mi]]["pbrMetallicRoughness"]["baseColorFactor"] = [0.46, 0.70, 0.36, 1.0]
+            mats[mat_map[mi]]["pbrMetallicRoughness"]["roughnessFactor"] = 0.96
             mats[mat_map[mi]]["doubleSided"] = True
             mats[mat_map[mi]]["alphaMode"] = "MASK"
-            mats[mat_map[mi]]["alphaCutoff"] = 0.38
+            mats[mat_map[mi]]["alphaCutoff"] = 0.28
             tri = I.reshape(-1, 3)
             if len(tri) >= 12000:
                 n_quads = len(tri) // 2
