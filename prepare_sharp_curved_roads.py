@@ -114,14 +114,9 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
 
     # Ratios derived cleanly from Russian road pack (total 4.6m -> asphalt 2.0m, grass 0.70m/side, sidewalk 0.60m/side)
     # Slightly refine for 4.4m residential roads: asphalt 52%, grass 22% (11%/side), sidewalk+curb 26% (13%/side)
-    hw = total_width * 0.5
-    w_asph = total_width * 0.27    # +/- 27% = 54% asphalt (~2.38m on 4.4m road)
-    w_curb_in = w_asph + total_width * 0.025
-    w_grass_in = w_curb_in
-    w_grass_out = w_asph + total_width * 0.135  # 11% grass verge strip (~0.48m each side)
-    w_walk_out = hw                              # 9.5% outer concrete footpath (~0.42m each side)
-
-    # Compute smooth vertex tangents & mitered normals (miter capped so sharp bends never spike)
+    # Compute smooth vertex width (either constant scalar or smooth tuple (w0, w1) taper!)
+    w_start, w_end = (total_width[0], total_width[1]) if isinstance(total_width, (tuple, list)) else (total_width, total_width)
+    # Compute smooth vertex tangents & mitered normals
     tangents = np.zeros((n, 2), dtype=np.float64)
     normals = np.zeros((n, 2), dtype=np.float64)
     cum_len = np.zeros(n, dtype=np.float64)
@@ -142,12 +137,25 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
         # Right normal in XZ
         normals[i] = [-tz, tx]
 
-    # Helper to extrude a symmetric or one-sided strip between lateral offsets o0..o1 at height y0..y1
-    def add_band(mat_name, o0, o1, y0, y1, u_scale=0.5, v0=0.0, v1=1.0):
+    total_len = cum_len[-1] or 1.0
+    def band_offs(wi):
+        hw_i = wi * 0.5
+        w_asph_i = wi * 0.255
+        w_curb_i = w_asph_i + wi * 0.025
+        w_go_i = w_asph_i + wi * 0.150
+        return w_asph_i, w_curb_i, w_go_i, hw_i
+
+    # Helper to extrude a strip between lateral offset slots at height y0..y1
+    def add_band(mat_name, slot0, sign0, slot1, sign1, y0, y1, u_scale=0.5, v0=0.0, v1=1.0):
         pos, nrm, uv, idx = [], [], [], []
         for i in range(n):
             p = pts[i]
             nx, nz = normals[i]
+            frac = cum_len[i] / total_len
+            wi = w_start * (1.0 - frac) + w_end * frac
+            offs = band_offs(wi)
+            o0 = sign0 * offs[slot0]
+            o1 = sign1 * offs[slot1]
             u = cum_len[i] * u_scale
             pos.append([p[0] + nx * o0, y0, p[1] + nz * o0])
             pos.append([p[0] + nx * o1, y1, p[1] + nz * o1])
@@ -155,7 +163,6 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
             uv.extend([[u, v0], [u, v1]])
         for i in range(n - 1):
             a = i * 2; b = (i + 1) * 2
-            # Fix winding relative to tangent
             pA, pB, pC = pos[a], pos[b], pos[b + 1]
             ny = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2])
             if ny >= 0:
@@ -164,21 +171,20 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
                 idx.extend([a, b + 1, b, a, a + 1, b + 1])
         mb.add_mesh(mat_name, pos, nrm, uv, idx)
 
-    # 1. Asphalt roadway (-w_asph .. +w_asph at y = 0.000)
+    # slots: 0=w_asph, 1=w_curb_in/w_grass_in, 2=w_grass_out, 3=w_walk_out
     asph_mat = "Road" if with_dashed else "RoadClear"
-    add_band(asph_mat, -w_asph, +w_asph, 0.000, 0.000, u_scale=0.45, v0=0.0, v1=1.0)
-    # 2. Inner raised concrete curb bevel (-side and +side, y=0.000 -> 0.036)
-    add_band("bord", -w_curb_in, -w_asph, 0.036, 0.000, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("bord", +w_asph, +w_curb_in, 0.000, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    # 3. Green grass verge track on BOTH sides! (y = 0.036)
-    add_band("grass", -w_grass_out, -w_grass_in, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("grass", +w_grass_in, +w_grass_out, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    # 4. Concrete footpath / sidewalk on BOTH sides! (y = 0.037)
-    add_band("material", -w_walk_out, -w_grass_out, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("material", +w_grass_out, +w_walk_out, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band(asph_mat, 0, -1, 0, +1, 0.000, 0.000, u_scale=0.45, v0=0.0, v1=1.0)
+    add_band("bord", 1, -1, 0, -1, 0.036, 0.000, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("bord", 0, +1, 1, +1, 0.000, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("grass", 2, -1, 1, -1, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("grass", 1, +1, 2, +1, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("material", 3, -1, 2, -1, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band("material", 2, +1, 3, +1, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
 
     # Optional clean rounded semicircular end-cap (asphalt -> curb -> grass -> footpath)
-    def add_end_cap(center_pt, out_tx, out_tz):
+    def add_end_cap(center_pt, out_tx, out_tz, wi):
+        w_asph, w_curb_in, w_grass_out, w_walk_out = band_offs(wi)
+        w_grass_in = w_curb_in
         steps = 12
         # Fan from start angle to end angle covering semicircle pointing in (out_tx, out_tz)
         ang_mid = math.atan2(out_tz, out_tx)
@@ -209,9 +215,9 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
         add_fan("material", w_grass_out, w_walk_out, 0.037, 0.037)
 
     if cap_start:
-        add_end_cap(pts[0], -tangents[0, 0], -tangents[0, 1])
+        add_end_cap(pts[0], -tangents[0, 0], -tangents[0, 1], w_start)
     if cap_end:
-        add_end_cap(pts[-1], tangents[-1, 0], tangents[-1, 1])
+        add_end_cap(pts[-1], tangents[-1, 0], tangents[-1, 1], w_end)
 
 
 def sample_quad_bezier(p0, p1, p2, steps=14):
@@ -222,6 +228,18 @@ def sample_quad_bezier(p0, p1, p2, steps=14):
         pts.append([
             mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
             mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
+        ])
+    return pts
+
+
+def sample_cubic_bezier(p0, p1, p2, p3, steps=18):
+    ts = np.linspace(0.0, 1.0, steps + 1)
+    pts = []
+    for t in ts:
+        mt = 1.0 - t
+        pts.append([
+            (mt**3)*p0[0] + 3*(mt**2)*t*p1[0] + 3*mt*(t**2)*p2[0] + (t**3)*p3[0],
+            (mt**3)*p0[1] + 3*(mt**2)*t*p1[1] + 3*mt*(t**2)*p2[1] + (t**3)*p3[1],
         ])
     return pts
 
@@ -309,7 +327,9 @@ def main():
     # 1. Place crisp 4-Way & T-Junction modules (with sidewalks, grass verges, rounded curbs & crosswalks!)
     # Note: Pack nodes -> 31: 'Plane.006' (Road4Way 8.6x8.6), 92: 'Plane.015' (RoadTJunction 8.6x6.6, bar at -1.0m)
     # Use native target_width=5.1 on Diag T-junction so arm matches the 5.1m Diagonal Entrance Avenue!
-    diag_yaw = math.atan2(22.2, 43.6)  # ~0.471 rad matching Diag corridor cleanly
+    diag_yaw = math.atan2(24.71, 48.0)  # Exact diagonal road slope z = 18.01 - 0.5148*(x - 44.0)
+    DIAG_W = 5.35
+    DIAG_CX, DIAG_CZ = 74.0, 2.57       # Exact T-junction center at Plot 1 / Park-1 divider
     junction_specs = [
         (31, VX["V1"], HZ["H1"], 0.0, 0.0, ROAD_W),
         (31, VX["V2"], HZ["H1"], 0.0, 0.0, ROAD_W),
@@ -322,14 +342,14 @@ def main():
         # T-junctions (z_shift=+1.0 aligns horizontal bar to z=0, stem points +Z):
         (92, VX["V0"], HZ["H1"], math.pi, 1.0, ROAD_W),       # bar E-W on H1, stem North V0 (Park-4)
         (92, VX["V1"], HZ["H2"], math.pi / 2, 1.0, ROAD_W),   # bar N-S on V1, stem East H2
-        (92, 73.6, 3.2, diag_yaw, 1.0, 5.45),                 # bar along Diagonal Avenue, stem SE down Plot 1 / Park-1!
+        (92, DIAG_CX, DIAG_CZ, diag_yaw, 1.0, DIAG_W),        # bar along Diagonal Avenue, stem SE down Plot 1 / Park-1!
     ]
     for node_idx, cx, cz, yaw, zsh, jw in junction_specs:
         prims = extract_pack_junction(doc, binary, node_idx, target_width=jw, cx=cx, cz=cz, yaw=yaw, z_shift=zsh)
         for mn, (P, N, U, I) in prims.items():
             mb.add_mesh(mn, P, N, U, I)
 
-    DIAG_JARM = 4.30 * (5.45 / 4.60)
+    DIAG_JARM = 4.30 * (DIAG_W / 4.60)
     ux_d, uz_d = math.cos(diag_yaw), -math.sin(diag_yaw)
     sx_d, sz_d = math.sin(diag_yaw), math.cos(diag_yaw)
 
@@ -378,19 +398,27 @@ def main():
     curve_h1_v3 = sample_quad_bezier((-30.4, HZ["H1"]), (VX["V3"], HZ["H1"]), (VX["V3"], -31.8), steps=14)
     sweep_polyline_road(mb, curve_h1_v3, total_width=ROAD_W, with_dashed=True, cap_start=False, cap_end=False)
 
-    # Curve B: East arm of V7xH2 4-way curving smoothly into Diagonal Entrance Avenue up to Diag T-junction (73.6, 3.2)!
-    diag_t_west = (73.6 - ux_d * DIAG_JARM, 3.2 - uz_d * DIAG_JARM)
-    curve_diag_w = sample_quad_bezier((VX["V7"] + JARM, HZ["H2"]), (47.8, 16.5), diag_t_west, steps=16)
-    sweep_polyline_road(mb, curve_diag_w, total_width=5.45, with_dashed=True, cap_start=False, cap_end=False)
+    # Curve B: East arm of V7xH2 4-way curving smoothly (C1 tangent + seamless 4.40m -> 5.35m taper!) into Diagonal Entrance Avenue!
+    diag_t_west = (DIAG_CX - ux_d * DIAG_JARM, DIAG_CZ - uz_d * DIAG_JARM)
+    diag_join_pt = (56.0, 18.01 - 0.5148 * (56.0 - 44.0))  # exact point on diagonal centerline (56.0, 11.83)
+    curve_diag_w = sample_cubic_bezier(
+        (VX["V7"] + JARM, HZ["H2"]),
+        (VX["V7"] + JARM + 2.2, HZ["H2"]),
+        (diag_join_pt[0] - 2.4 * ux_d, diag_join_pt[1] - 2.4 * uz_d),
+        diag_join_pt,
+        steps=16,
+    )
+    sweep_polyline_road(mb, curve_diag_w, total_width=(ROAD_W, DIAG_W), with_dashed=True, cap_start=False, cap_end=False)
+    sweep_polyline_road(mb, [diag_join_pt, diag_t_west], total_width=DIAG_W, with_dashed=True, cap_start=False, cap_end=False)
 
     # Diagonal Entrance Avenue East of T-junction up to East Entrance Gate!
-    diag_t_east = (73.6 + ux_d * DIAG_JARM, 3.2 + uz_d * DIAG_JARM)
-    sweep_polyline_road(mb, [diag_t_east, (91.6, -5.8)], total_width=5.45, with_dashed=True, cap_start=False, cap_end=True)
+    diag_t_east = (DIAG_CX + ux_d * DIAG_JARM, DIAG_CZ + uz_d * DIAG_JARM)
+    sweep_polyline_road(mb, [diag_t_east, (92.0, 18.01 - 0.5148 * (92.0 - 44.0))], total_width=DIAG_W, with_dashed=True, cap_start=False, cap_end=True)
 
     # Plot 1 / Park-1 divider stem extending seamlessly SE from Diag T-junction stem!
-    stub_start = (73.6 + sx_d * DIAG_JARM, 3.2 + sz_d * DIAG_JARM)
-    stub_end = (77.4, 11.4)
-    sweep_polyline_road(mb, [stub_start, stub_end], total_width=5.45, with_dashed=False, cap_start=False, cap_end=True)
+    stub_start = (DIAG_CX + sx_d * DIAG_JARM, DIAG_CZ + sz_d * DIAG_JARM)
+    stub_end = (78.2, 11.2)
+    sweep_polyline_road(mb, [stub_start, stub_end], total_width=DIAG_W, with_dashed=False, cap_start=False, cap_end=True)
 
     # 4. Build downloaded_roads.glb & downloaded_roads_data.js
     # Note pack image indices -> Road: 0, bord: 2, grass: 4, material: 6, decal1: 12, RoadClear (material_8): 13
@@ -434,7 +462,7 @@ def main():
         mat_def = {
             "name": mname,
             "pbrMetallicRoughness": {
-                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else [0.92, 0.92, 0.92, 1.0],
+                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else ([0.62, 0.98, 0.50, 1.0] if mname == "grass" else [0.92, 0.92, 0.92, 1.0]),
                 "baseColorTexture": {"index": tex_i},
                 "metallicFactor": 0.0,
                 "roughnessFactor": 0.88,
@@ -448,14 +476,15 @@ def main():
         P = np.concatenate(b["pos"], axis=0).astype(np.float32)
         N = np.concatenate(b["nrm"], axis=0).astype(np.float32)
         U = np.concatenate(b["uv"], axis=0).astype(np.float32)
-        I = np.concatenate(b["idx"], axis=0).astype(np.uint32)
+        use_u32 = len(P) >= 65535
+        I = np.concatenate(b["idx"], axis=0).astype(np.uint32 if use_u32 else np.uint16)
         prims.append({
             "attributes": {
                 "POSITION": add_acc(P, "VEC3", 5126, 34962, True),
                 "NORMAL": add_acc(N, "VEC3", 5126, 34962),
                 "TEXCOORD_0": add_acc(U, "VEC2", 5126, 34962),
             },
-            "indices": add_acc(I, "SCALAR", 5125, 34963),
+            "indices": add_acc(I, "SCALAR", 5125 if use_u32 else 5123, 34963),
             "material": mat_i,
         })
         print(f"  Primitive {mname:10s}: verts={len(P):5d}, tris={len(I)//3:5d}")

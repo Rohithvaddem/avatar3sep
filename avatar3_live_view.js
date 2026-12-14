@@ -301,7 +301,7 @@
         scene.fog = new THREE.Fog(0xb8d5ed, 4000, 9000);
 
         // 2. Camera
-        camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 4000);
+        camera = new THREE.PerspectiveCamera(45, aspect, 0.8, 4000);
         camera.position.set(calibration.east+110*Math.max(1, calibration.scale), 95*Math.max(1, calibration.scale), -calibration.north+110*Math.max(1, calibration.scale));
 
         // 3. Renderer with alpha transparency support
@@ -577,7 +577,7 @@
             alphaTest: 0.05,
             fog: false,
             depthWrite: false,
-            depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
+            depthTest: true, polygonOffset: false
         });
         groundMesh = new THREE.Mesh(layoutGeo, layoutMat);
         groundMesh.rotation.x = -Math.PI / 2;
@@ -620,10 +620,19 @@
                 mats.forEach(mat => {
                     if (!mat) return;
                     mat.fog = false;
+                    mat.polygonOffset = true;
                     if (mat.name === 'decal1') {
-                        mat.polygonOffset = true;
+                        mat.polygonOffsetFactor = -4;
+                        mat.polygonOffsetUnits = -8;
+                    } else if (mat.name === 'grass' || mat.name === 'material') {
+                        mat.polygonOffsetFactor = -3;
+                        mat.polygonOffsetUnits = -6;
+                    } else if (mat.name === 'bord' || mat.name === 'RoadClear') {
                         mat.polygonOffsetFactor = -2;
                         mat.polygonOffsetUnits = -4;
+                    } else {
+                        mat.polygonOffsetFactor = -1;
+                        mat.polygonOffsetUnits = -2;
                     }
                     if (mat.map) {
                         mat.map.wrapS = THREE.RepeatWrapping;
