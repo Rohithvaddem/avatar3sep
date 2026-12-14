@@ -65,6 +65,13 @@ def encode_pack_img(doc, binary, img_idx, max_dim=512, force_png=False, quality=
     if max(pil.size) > max_dim:
         sc = max_dim / max(pil.size)
         pil = pil.resize((max(4, int(round(pil.width * sc))), max(4, int(round(pil.height * sc)))), Image.LANCZOS)
+    if img_idx == 4:
+        # Brighten & enrich road grass verge green to match vibrant park lawns seamlessly
+        arr = np.asarray(pil, dtype=np.float32)
+        arr[..., 0] = np.clip(arr[..., 0] * 0.86, 0, 255)
+        arr[..., 1] = np.clip(arr[..., 1] * 1.24 + 8.0, 0, 255)
+        arr[..., 2] = np.clip(arr[..., 2] * 0.72, 0, 255)
+        pil = Image.fromarray(arr.astype(np.uint8), pil.mode)
     buf = io.BytesIO()
     if force_png or has_alpha:
         pil.save(buf, format="PNG", optimize=True)
@@ -146,7 +153,8 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
         return w_asph_i, w_curb_i, w_go_i, hw_i
 
     # Helper to extrude a strip between lateral offset slots at height y0..y1
-    def add_band(mat_name, slot0, sign0, slot1, sign1, y0, y1, u_scale=0.5, v0=0.0, v1=1.0):
+    # Note: Pack Road/grass/material textures orient along V (vertical axis), whereas bord (256x64) runs along U!
+    def add_band(mat_name, slot0, sign0, slot1, sign1, y0, y1, u_scale=0.35, v0=0.0, v1=1.0, along_v=True):
         pos, nrm, uv, idx = [], [], [], []
         for i in range(n):
             p = pts[i]
@@ -160,7 +168,10 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
             pos.append([p[0] + nx * o0, y0, p[1] + nz * o0])
             pos.append([p[0] + nx * o1, y1, p[1] + nz * o1])
             nrm.extend([[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
-            uv.extend([[u, v0], [u, v1]])
+            if along_v:
+                uv.extend([[v0, u], [v1, u]])
+            else:
+                uv.extend([[u, v0], [u, v1]])
         for i in range(n - 1):
             a = i * 2; b = (i + 1) * 2
             pA, pB, pC = pos[a], pos[b], pos[b + 1]
@@ -173,13 +184,13 @@ def sweep_polyline_road(mb: MeshBuilder, pts_xz, total_width=4.4, with_dashed=Tr
 
     # slots: 0=w_asph, 1=w_curb_in/w_grass_in, 2=w_grass_out, 3=w_walk_out
     asph_mat = "Road" if with_dashed else "RoadClear"
-    add_band(asph_mat, 0, -1, 0, +1, 0.000, 0.000, u_scale=0.45, v0=0.0, v1=1.0)
-    add_band("bord", 1, -1, 0, -1, 0.036, 0.000, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("bord", 0, +1, 1, +1, 0.000, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("grass", 2, -1, 1, -1, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("grass", 1, +1, 2, +1, 0.036, 0.036, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("material", 3, -1, 2, -1, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
-    add_band("material", 2, +1, 3, +1, 0.037, 0.037, u_scale=0.5, v0=0.0, v1=1.0)
+    add_band(asph_mat, 0, -1, 0, +1, 0.000, 0.000, u_scale=0.35, v0=0.0, v1=1.0, along_v=True)
+    add_band("bord", 1, -1, 0, -1, 0.036, 0.000, u_scale=0.5, v0=0.0, v1=1.0, along_v=False)
+    add_band("bord", 0, +1, 1, +1, 0.000, 0.036, u_scale=0.5, v0=0.0, v1=1.0, along_v=False)
+    add_band("grass", 2, -1, 1, -1, 0.036, 0.036, u_scale=0.45, v0=0.0, v1=0.30, along_v=True)
+    add_band("grass", 1, +1, 2, +1, 0.036, 0.036, u_scale=0.45, v0=0.0, v1=0.30, along_v=True)
+    add_band("material", 3, -1, 2, -1, 0.037, 0.037, u_scale=0.45, v0=0.0, v1=0.25, along_v=True)
+    add_band("material", 2, +1, 3, +1, 0.037, 0.037, u_scale=0.45, v0=0.0, v1=0.25, along_v=True)
 
     # Optional clean rounded semicircular end-cap (asphalt -> curb -> grass -> footpath)
     def add_end_cap(center_pt, out_tx, out_tz, wi):
@@ -327,8 +338,47 @@ def main():
     # 1. Place crisp 4-Way & T-Junction modules (with sidewalks, grass verges, rounded curbs & crosswalks!)
     # Note: Pack nodes -> 31: 'Plane.006' (Road4Way 8.6x8.6), 92: 'Plane.015' (RoadTJunction 8.6x6.6, bar at -1.0m)
     # Use native target_width=5.1 on Diag T-junction so arm matches the 5.1m Diagonal Entrance Avenue!
+    def band_widths(w):
+        hw = w * 0.5
+        wa = w * 0.255
+        wc = wa + w * 0.025
+        wg = wa + w * 0.150
+        return wa, wc, wg, hw
+
+    def add_corner_trim(mb, edge_pts, out_normals, w0, w1):
+        """Extrude curb + grass + concrete sidewalk cleanly along ONE side of a junction corner."""
+        m_pts = len(edge_pts)
+        cl = [0.0] * m_pts
+        for i in range(1, m_pts):
+            cl[i] = cl[i - 1] + math.hypot(edge_pts[i][0] - edge_pts[i - 1][0], edge_pts[i][1] - edge_pts[i - 1][1])
+        tot = cl[-1] or 1.0
+        def strip(mat_name, slot0, slot1, y0, y1, u_sc, v0, v1, along_v):
+            pos, nrm, uv, idx = [], [], [], []
+            for i in range(m_pts):
+                px, pz = edge_pts[i]
+                nx, nz = out_normals[i]
+                fr = cl[i] / tot
+                wi = w0 * (1.0 - fr) + w1 * fr
+                offs = band_widths(wi)
+                d0, d1 = offs[slot0] - offs[0], offs[slot1] - offs[0]
+                u = cl[i] * u_sc
+                pos.append([px + nx * d0, y0, pz + nz * d0])
+                pos.append([px + nx * d1, y1, pz + nz * d1])
+                nrm.extend([[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+                uv.extend([[v0, u], [v1, u]] if along_v else [[u, v0], [u, v1]])
+            for i in range(m_pts - 1):
+                a = i * 2; b = (i + 1) * 2
+                pA, pB, pC = pos[a], pos[b], pos[b + 1]
+                ny = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2])
+                if ny >= 0: idx.extend([a, b, b + 1, a, b + 1, a + 1])
+                else: idx.extend([a, b + 1, b, a, a + 1, b + 1])
+            mb.add_mesh(mat_name, pos, nrm, uv, idx)
+        strip("bord", 0, 1, 0.000, 0.036, 0.5, 0.0, 1.0, False)
+        strip("grass", 1, 2, 0.036, 0.036, 0.45, 0.0, 0.30, True)
+        strip("material", 2, 3, 0.037, 0.037, 0.45, 0.0, 0.25, True)
+
     diag_yaw = math.atan2(24.71, 48.0)  # Exact diagonal road slope z = 18.01 - 0.5148*(x - 44.0)
-    DIAG_W = 5.35
+    DIAG_W = 5.15
     DIAG_CX, DIAG_CZ = 74.0, 2.57       # Exact T-junction center at Plot 1 / Park-1 divider
     junction_specs = [
         (31, VX["V1"], HZ["H1"], 0.0, 0.0, ROAD_W),
@@ -338,7 +388,7 @@ def main():
         (31, VX["V4"], HZ["H2"], 0.0, 0.0, ROAD_W),
         (31, VX["V5"], HZ["H2"], 0.0, 0.0, ROAD_W),
         (31, VX["V6"], HZ["H2"], 0.0, 0.0, ROAD_W),
-        (31, VX["V7"], HZ["H2"], 0.0, 0.0, ROAD_W),  # 4-way at V7 x H2 seamlessly feeding Diag curve on East arm!
+        # V7 x H2 uses a custom clean West+North+South+Diagonal junction built below!
         # T-junctions (z_shift=+1.0 aligns horizontal bar to z=0, stem points +Z):
         (92, VX["V0"], HZ["H1"], math.pi, 1.0, ROAD_W),       # bar E-W on H1, stem North V0 (Park-4)
         (92, VX["V1"], HZ["H2"], math.pi / 2, 1.0, ROAD_W),   # bar N-S on V1, stem East H2
@@ -352,6 +402,61 @@ def main():
     DIAG_JARM = 4.30 * (DIAG_W / 4.60)
     ux_d, uz_d = math.cos(diag_yaw), -math.sin(diag_yaw)
     sx_d, sz_d = math.sin(diag_yaw), math.cos(diag_yaw)
+
+    # Custom V7 x H2 x Straight-Diagonal 4-way junction at (41.10, 18.45):
+    # - Keep West, North, and South arms from Road4Way (Node 31) intact (clipping only its horizontal East stub x > 41.35)
+    # - Connect seamlessly to the 100% RAZOR-STRAIGHT Diagonal Avenue from x=45.6..74.0+ past Plot 6..1!
+    v7_cx, h2_cz = VX["V7"], HZ["H2"]
+    prims_v7 = extract_pack_junction(doc, binary, 31, target_width=ROAD_W, cx=v7_cx, cz=h2_cz, yaw=0.0, z_shift=0.0)
+    for mn, (P, N, U, I) in prims_v7.items():
+        tris = I.reshape(-1, 3)
+        cent_x = P[tris, 0].mean(axis=1)
+        cent_z = P[tris, 2].mean(axis=1)
+        # Keep everything on West/North/South side (`x <= v7_cx + 1.05`) PLUS far-corner West curbs; drop ONLY East arm!
+        keep = cent_x <= (v7_cx + (1.05 if mn in ("bord", "grass", "material", "Road", "decal1") else 1.25))
+        # Also keep N & S vertical RoadClear/Road arms cleanly up to x = v7_cx + w_asph
+        kept_tris = tris[keep].ravel()
+        if len(kept_tris):
+            mb.add_mesh(mn, P, N, U, kept_tris)
+
+    wa_v7, _, _, _ = band_widths(ROAD_W)
+    wa_dg, _, _, _ = band_widths(DIAG_W)
+    def diag_pt(x_val): return (x_val, 18.01 - 0.5148 * (x_val - 44.0))
+    dg_entry = diag_pt(45.5)  # start of straight Diagonal swept road right outside junction mouth
+
+    # Fill junction center asphalt cleanly up to straight Diagonal mouth!
+    p_nw = (v7_cx + wa_v7, h2_cz - JARM)
+    p_ne = (dg_entry[0] - sx_d * wa_dg, dg_entry[1] - sz_d * wa_dg)
+    p_se = (dg_entry[0] + sx_d * wa_dg, dg_entry[1] + sz_d * wa_dg)
+    p_sw = (v7_cx + wa_v7, h2_cz + JARM)
+    p_cw_n = (v7_cx, h2_cz - JARM)
+    p_cw_s = (v7_cx, h2_cz + JARM)
+    mb.add_quad_xz("RoadClear", [p_cw_n, p_nw, p_ne, (v7_cx + 0.5, h2_cz)], [(0,0),(1,0),(1,1),(0,1)], y=0.002)
+    mb.add_quad_xz("RoadClear", [(v7_cx + 0.5, h2_cz), p_ne, p_se, p_sw], [(0,0),(1,0),(1,1),(0,1)], y=0.002)
+    mb.add_quad_xz("RoadClear", [p_cw_n, (v7_cx + 0.5, h2_cz), p_sw, p_cw_s], [(0,0),(1,0),(1,1),(0,1)], y=0.002)
+
+    # Smooth inner corner trims (curb + grass + footpath) connecting V7 East edge seamlessly onto straight Diagonal curbs!
+    # NE corner (Plot 67 SE): V7 North arm east curb -> Diagonal north curb
+    ne_pts = sample_quad_bezier(p_nw, (v7_cx + wa_v7, h2_cz - 1.9), p_ne, steps=8)
+    ne_nrms = []
+    for i in range(len(ne_pts)):
+        t = i / (len(ne_pts) - 1)
+        nx = (1.0 - t) * 1.0 + t * (-sx_d)
+        nz = (1.0 - t) * 0.0 + t * (-sz_d)
+        nl = math.hypot(nx, nz) or 1.0
+        ne_nrms.append((nx / nl, nz / nl))
+    add_corner_trim(mb, ne_pts, ne_nrms, ROAD_W, DIAG_W)
+
+    # SE corner (Plot 6 NW): Diagonal south curb -> V7 South arm east curb
+    se_pts = sample_quad_bezier(p_se, (v7_cx + wa_v7, h2_cz + 2.4), p_sw, steps=8)
+    se_nrms = []
+    for i in range(len(se_pts)):
+        t = i / (len(se_pts) - 1)
+        nx = (1.0 - t) * sx_d + t * 1.0
+        nz = (1.0 - t) * sz_d + t * 0.0
+        nl = math.hypot(nx, nz) or 1.0
+        se_nrms.append((nx / nl, nz / nl))
+    add_corner_trim(mb, se_pts, se_nrms, DIAG_W, ROAD_W)
 
     # 2. Sweep continuous RAZOR-SHARP Straight Avenues (1 piece each -> ZERO tile seams or zoom-out cracks!)
     straights = [
@@ -398,18 +503,9 @@ def main():
     curve_h1_v3 = sample_quad_bezier((-30.4, HZ["H1"]), (VX["V3"], HZ["H1"]), (VX["V3"], -31.8), steps=14)
     sweep_polyline_road(mb, curve_h1_v3, total_width=ROAD_W, with_dashed=True, cap_start=False, cap_end=False)
 
-    # Curve B: East arm of V7xH2 4-way curving smoothly (C1 tangent + seamless 4.40m -> 5.35m taper!) into Diagonal Entrance Avenue!
+    # Straight Diagonal Entrance Avenue: RAZOR-STRAIGHT past Plot 6, 5, 4, 3, 2, 1 cleanly into Diag T-junction!
     diag_t_west = (DIAG_CX - ux_d * DIAG_JARM, DIAG_CZ - uz_d * DIAG_JARM)
-    diag_join_pt = (56.0, 18.01 - 0.5148 * (56.0 - 44.0))  # exact point on diagonal centerline (56.0, 11.83)
-    curve_diag_w = sample_cubic_bezier(
-        (VX["V7"] + JARM, HZ["H2"]),
-        (VX["V7"] + JARM + 2.2, HZ["H2"]),
-        (diag_join_pt[0] - 2.4 * ux_d, diag_join_pt[1] - 2.4 * uz_d),
-        diag_join_pt,
-        steps=16,
-    )
-    sweep_polyline_road(mb, curve_diag_w, total_width=(ROAD_W, DIAG_W), with_dashed=True, cap_start=False, cap_end=False)
-    sweep_polyline_road(mb, [diag_join_pt, diag_t_west], total_width=DIAG_W, with_dashed=True, cap_start=False, cap_end=False)
+    sweep_polyline_road(mb, [dg_entry, diag_t_west], total_width=DIAG_W, with_dashed=True, cap_start=False, cap_end=False)
 
     # Diagonal Entrance Avenue East of T-junction up to East Entrance Gate!
     diag_t_east = (DIAG_CX + ux_d * DIAG_JARM, DIAG_CZ + uz_d * DIAG_JARM)
@@ -462,7 +558,7 @@ def main():
         mat_def = {
             "name": mname,
             "pbrMetallicRoughness": {
-                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else ([0.62, 0.98, 0.50, 1.0] if mname == "grass" else [0.92, 0.92, 0.92, 1.0]),
+                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else ([0.95, 1.0, 0.95, 1.0] if mname == "grass" else [0.92, 0.92, 0.92, 1.0]),
                 "baseColorTexture": {"index": tex_i},
                 "metallicFactor": 0.0,
                 "roughnessFactor": 0.88,
