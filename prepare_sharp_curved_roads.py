@@ -379,7 +379,8 @@ def main():
 
     diag_yaw = math.atan2(24.71, 48.0)  # Exact diagonal road slope z = 18.01 - 0.5148*(x - 44.0)
     DIAG_W = 5.15
-    DIAG_CX, DIAG_CZ = 74.0, 2.57       # Exact T-junction center at Plot 1 / Park-1 divider
+    STUB_W = 4.05                       # Exact perpendicular road gap width between Plot 1 and Park-1
+    DIAG_CX, DIAG_CZ = 72.10, 3.54      # Exact T-junction center aligned to Plot 1 / Park-1 divider centerline!
     junction_specs = [
         (31, VX["V1"], HZ["H1"], 0.0, 0.0, ROAD_W),
         (31, VX["V2"], HZ["H1"], 0.0, 0.0, ROAD_W),
@@ -388,11 +389,10 @@ def main():
         (31, VX["V4"], HZ["H2"], 0.0, 0.0, ROAD_W),
         (31, VX["V5"], HZ["H2"], 0.0, 0.0, ROAD_W),
         (31, VX["V6"], HZ["H2"], 0.0, 0.0, ROAD_W),
-        # V7 x H2 uses a custom clean West+North+South+Diagonal junction built below!
+        # V7 x H2 and Diag T-junction (Plot 1 / Park-1) use exact custom openings below!
         # T-junctions (z_shift=+1.0 aligns horizontal bar to z=0, stem points +Z):
         (92, VX["V0"], HZ["H1"], math.pi, 1.0, ROAD_W),       # bar E-W on H1, stem North V0 (Park-4)
         (92, VX["V1"], HZ["H2"], math.pi / 2, 1.0, ROAD_W),   # bar N-S on V1, stem East H2
-        (92, DIAG_CX, DIAG_CZ, diag_yaw, 1.0, DIAG_W),        # bar along Diagonal Avenue, stem SE down Plot 1 / Park-1!
     ]
     for node_idx, cx, cz, yaw, zsh, jw in junction_specs:
         prims = extract_pack_junction(doc, binary, node_idx, target_width=jw, cx=cx, cz=cz, yaw=yaw, z_shift=zsh)
@@ -402,6 +402,70 @@ def main():
     DIAG_JARM = 4.30 * (DIAG_W / 4.60)
     ux_d, uz_d = math.cos(diag_yaw), -math.sin(diag_yaw)
     sx_d, sz_d = math.sin(diag_yaw), math.cos(diag_yaw)
+
+    # Custom Diagonal T-junction at (72.10, 3.54): keep W + E diagonal bar from Node 92 intact (clipping stem > 2.3m),
+    # then connect seamlessly to the exact 4.05m-wide divider stem straight between Plot 1 and Park-1!
+    prims_dt = extract_pack_junction(doc, binary, 92, target_width=DIAG_W, cx=DIAG_CX, cz=DIAG_CZ, yaw=diag_yaw, z_shift=1.0)
+    for mn, (P, N, U, I) in prims_dt.items():
+        tris = I.reshape(-1, 3)
+        cent_x = P[tris, 0].mean(axis=1) - DIAG_CX
+        cent_z = P[tris, 2].mean(axis=1) - DIAG_CZ
+        along_stem = cent_x * sx_d + cent_z * sz_d
+        # Keep the diagonal bar & crosswalks; drop ONLY the wide 5.15m outer stem (> 2.25m SE from diag centerline)
+        keep = along_stem <= (2.35 if mn in ("bord", "grass", "material", "Road", "decal1") else 2.55)
+        kept_tris = tris[keep].ravel()
+        if len(kept_tris):
+            mb.add_mesh(mn, P, N, U, kept_tris)
+
+    # Custom SE transition from wide Diagonal south mouth (DIAG_W=5.15) into 4.05m divider stem (Plot 1 / Park-1)
+    _, _, _, hw_dg = band_widths(DIAG_W)
+    wa_dg_s, _, _, _ = band_widths(DIAG_W)
+    wa_st, _, _, _ = band_widths(STUB_W)
+    mouth_d0 = 2.45
+    stem_d1 = 4.95
+    m_ctr = (DIAG_CX + sx_d * mouth_d0, DIAG_CZ + sz_d * mouth_d0)
+    s_ctr = (DIAG_CX + sx_d * stem_d1, DIAG_CZ + sz_d * stem_d1)
+    mb.add_quad_xz(
+        "RoadClear",
+        [
+            (m_ctr[0] - ux_d * (wa_dg_s + 0.15), m_ctr[1] - uz_d * (wa_dg_s + 0.15)),
+            (m_ctr[0] + ux_d * (wa_dg_s + 0.15), m_ctr[1] + uz_d * (wa_dg_s + 0.15)),
+            (s_ctr[0] + ux_d * wa_st, s_ctr[1] + uz_d * wa_st),
+            (s_ctr[0] - ux_d * wa_st, s_ctr[1] - uz_d * wa_st),
+        ],
+        [(0,0),(1,0),(1,1),(0,1)], y=0.002,
+    )
+    # West corner trim (Plot 1 north-east edge): Diagonal South curb -> Plot 1 divider west curb
+    dg_w_pts = sample_quad_bezier(
+        (DIAG_CX - ux_d * DIAG_JARM * 0.72 + sx_d * wa_dg_s, DIAG_CZ - uz_d * DIAG_JARM * 0.72 + sz_d * wa_dg_s),
+        (DIAG_CX - ux_d * wa_st * 1.15 + sx_d * wa_dg_s, DIAG_CZ - uz_d * wa_st * 1.15 + sz_d * wa_dg_s),
+        (s_ctr[0] - ux_d * wa_st, s_ctr[1] - uz_d * wa_st),
+        steps=8,
+    )
+    dg_w_nrms = []
+    for i in range(len(dg_w_pts)):
+        t = i / (len(dg_w_pts) - 1)
+        nx = (1.0 - t) * sx_d + t * (-ux_d)
+        nz = (1.0 - t) * sz_d + t * (-uz_d)
+        nl = math.hypot(nx, nz) or 1.0
+        dg_w_nrms.append((nx / nl, nz / nl))
+    add_corner_trim(mb, dg_w_pts, dg_w_nrms, DIAG_W, STUB_W)
+
+    # East corner trim (Park-1 north-west edge): Plot 1 divider east curb -> Diagonal South curb
+    dg_e_pts = sample_quad_bezier(
+        (s_ctr[0] + ux_d * wa_st, s_ctr[1] + uz_d * wa_st),
+        (DIAG_CX + ux_d * wa_st * 1.15 + sx_d * wa_dg_s, DIAG_CZ + uz_d * wa_st * 1.15 + sz_d * wa_dg_s),
+        (DIAG_CX + ux_d * DIAG_JARM * 0.72 + sx_d * wa_dg_s, DIAG_CZ + uz_d * DIAG_JARM * 0.72 + sz_d * wa_dg_s),
+        steps=8,
+    )
+    dg_e_nrms = []
+    for i in range(len(dg_e_pts)):
+        t = i / (len(dg_e_pts) - 1)
+        nx = (1.0 - t) * ux_d + t * sx_d
+        nz = (1.0 - t) * uz_d + t * sz_d
+        nl = math.hypot(nx, nz) or 1.0
+        dg_e_nrms.append((nx / nl, nz / nl))
+    add_corner_trim(mb, dg_e_pts, dg_e_nrms, STUB_W, DIAG_W)
 
     # Custom V7 x H2 x Straight-Diagonal 4-way junction at (41.10, 18.45):
     # - Keep West, North, and South arms from Road4Way (Node 31) intact (clipping only its horizontal East stub x > 41.35)
@@ -511,10 +575,10 @@ def main():
     diag_t_east = (DIAG_CX + ux_d * DIAG_JARM, DIAG_CZ + uz_d * DIAG_JARM)
     sweep_polyline_road(mb, [diag_t_east, (92.0, 18.01 - 0.5148 * (92.0 - 44.0))], total_width=DIAG_W, with_dashed=True, cap_start=False, cap_end=True)
 
-    # Plot 1 / Park-1 divider stem extending seamlessly SE from Diag T-junction stem!
-    stub_start = (DIAG_CX + sx_d * DIAG_JARM, DIAG_CZ + sz_d * DIAG_JARM)
-    stub_end = (78.2, 11.2)
-    sweep_polyline_road(mb, [stub_start, stub_end], total_width=DIAG_W, with_dashed=False, cap_start=False, cap_end=True)
+    # Plot 1 / Park-1 divider stem extending straight SE right down the 4.05m gap between Plot 1 and Park-1!
+    stub_start = s_ctr
+    stub_end = (DIAG_CX + sx_d * 11.4, DIAG_CZ + sz_d * 11.4)  # ~(77.32, 13.68) just above outer boundary hedge
+    sweep_polyline_road(mb, [stub_start, stub_end], total_width=STUB_W, with_dashed=False, cap_start=False, cap_end=True)
 
     # 4. Build downloaded_roads.glb & downloaded_roads_data.js
     # Note pack image indices -> Road: 0, bord: 2, grass: 4, material: 6, decal1: 12, RoadClear (material_8): 13
