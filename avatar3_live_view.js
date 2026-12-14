@@ -607,163 +607,33 @@
         const bytes = Uint8Array.from(atob(window.AVATAR3_ROADS_B64), c => c.charCodeAt(0));
         new THREE.GLTFLoader().parse(bytes.buffer, '', gltf => {
             const roadRoot = gltf.scene;
-            const modules = {};
+            roadRoot.name = 'DownloadedModularRoads';
+            roadRoot.position.y = 0.023;
+            const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
             roadRoot.traverse(obj => {
-                if (obj.isMesh && obj.name) modules[obj.name] = obj;
-                if (obj.name && ['RoadStraight', 'RoadStraightSolid', 'Road4Way', 'RoadTJunction', 'RoadWide'].includes(obj.name)) {
-                    modules[obj.name] = obj;
-                }
-            });
-            const roadsGroup = new THREE.Group();
-            roadsGroup.name = 'DownloadedModularRoads';
-            layoutWorldGroup.add(roadsGroup);
-
-            const VX = { V0: -73.60, V1: -57.65, V2: -41.95, V3: -25.95, V4: -10.00, V5: 5.90, V6: 23.10, V7: 41.10 };
-            const HZ = { H1: -36.25, H2: 18.45 };
-            const JUNCTION_SCALE = 0.96;
-            const JUNCTION_ARM = 4.3 * JUNCTION_SCALE; // 4.128m flush with 8.6 * 0.96 / 2
-            const ROAD_Y = 0.022;
-
-            function instanceModule(modObj, placements, tag) {
-                if (!modObj || !placements.length) return;
-                modObj.updateMatrixWorld(true);
-                const meshes = [];
-                modObj.traverse(c => { if (c.isMesh) meshes.push(c); });
-                meshes.forEach((srcMesh, idx) => {
-                    const mat = srcMesh.material ? srcMesh.material.clone() : new THREE.MeshStandardMaterial({ color: 0x333333 });
-                    mat.roughness = Math.max(mat.roughness ?? 0.85, 0.78);
-                    mat.metalness = 0.05;
+                if (!obj.isMesh) return;
+                obj.castShadow = false;
+                obj.receiveShadow = true;
+                obj.renderOrder = 12;
+                obj.userData = { isRoad: true };
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                mats.forEach(mat => {
+                    if (!mat) return;
+                    mat.fog = false;
                     mat.polygonOffset = true;
                     mat.polygonOffsetFactor = -3;
                     mat.polygonOffsetUnits = -6;
-                    const inst = new THREE.InstancedMesh(srcMesh.geometry, mat, placements.length);
-                    inst.name = tag + '-' + idx;
-                    inst.castShadow = false;
-                    inst.receiveShadow = true;
-                    inst.frustumCulled = false;
-                    inst.userData = { isRoad: true };
-                    const m = new THREE.Matrix4();
-                    const q = new THREE.Quaternion();
-                    const e = new THREE.Euler();
-                    const p = new THREE.Vector3();
-                    const s = new THREE.Vector3();
-                    placements.forEach((pl, i) => {
-                        p.set(pl.x, ROAD_Y, pl.z);
-                        e.set(0, pl.yaw || 0, 0);
-                        q.setFromEuler(e);
-                        s.set(pl.sx || 1, 1, pl.sz || 1);
-                        m.compose(p, q, s);
-                        inst.setMatrixAt(i, m);
-                    });
-                    inst.instanceMatrix.needsUpdate = true;
-                    roadsGroup.add(inst);
+                    if (mat.map) {
+                        mat.map.wrapS = THREE.RepeatWrapping;
+                        mat.map.wrapT = THREE.RepeatWrapping;
+                        mat.map.anisotropy = Math.min(8, maxAniso);
+                        mat.map.needsUpdate = true;
+                    }
                 });
-            }
-
-            // 1. 4-Way Intersections
-            const fourWays = [
-                { x: VX.V1, z: HZ.H1, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V2, z: HZ.H1, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V2, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V3, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V4, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V5, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },
-                { x: VX.V6, z: HZ.H2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }
-            ];
-            instanceModule(modules.Road4Way, fourWays, 'Road4Way');
-
-            // 2. 3-Way T-Junctions (bar centerline at local z=0, stem along +Z)
-            const tJunctions = [
-                { x: VX.V1, z: HZ.H2, yaw: Math.PI / 2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE },  // bar N-S on V1, stem East H2
-                { x: VX.V7, z: HZ.H2, yaw: -Math.PI / 2, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }, // bar N-S on V7, stem West H2
-                { x: VX.V3, z: HZ.H1, yaw: 0, sx: JUNCTION_SCALE, sz: JUNCTION_SCALE }             // bar E-W on H1, stem South V3
-            ];
-            instanceModule(modules.RoadTJunction, tJunctions, 'RoadTJunction');
-
-            // 3. Tiled Straight Road Corridors (every ~3.2m tile keeps lane stripes & grain proportional)
-            const segments = [
-                // V0 (Park-4 corridor meeting H1 cleanly without protruding stubs)
-                [VX.V0, -58.0, VX.V0, HZ.H1 + 1.0, 3.6],
-                // V1
-                [VX.V1, -58.0, VX.V1, HZ.H1 - JUNCTION_ARM, 4.4],
-                [VX.V1, HZ.H1 + JUNCTION_ARM, VX.V1, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V1 + 0.4, HZ.H2 + 2.1, -52.8, 22.8, 3.9],
-                // V2
-                [VX.V2, -58.0, VX.V2, HZ.H1 - JUNCTION_ARM, 4.4],
-                [VX.V2, HZ.H1 + JUNCTION_ARM, VX.V2, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V2, HZ.H2 + JUNCTION_ARM, VX.V2, 45.8, 4.4],
-                // V3..V7
-                [VX.V3, HZ.H1 + JUNCTION_ARM, VX.V3, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V3, HZ.H2 + JUNCTION_ARM, VX.V3, 54.4, 4.4],
-                [VX.V4, -31.2, VX.V4, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V4, HZ.H2 + JUNCTION_ARM, VX.V4, 57.5, 4.4],
-                [VX.V5, -31.2, VX.V5, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V5, HZ.H2 + JUNCTION_ARM, VX.V5, 55.6, 4.4],
-                [VX.V6, -31.2, VX.V6, HZ.H2 - JUNCTION_ARM, 4.4],
-                [VX.V6, HZ.H2 + JUNCTION_ARM, VX.V6, 51.0, 4.4],
-                [VX.V7, -32.0, VX.V7, HZ.H2 - JUNCTION_ARM, 4.6],
-                [VX.V7, HZ.H2 + JUNCTION_ARM, VX.V7, 46.2, 4.6],
-                // H1 (NW)
-                [-77.0, HZ.H1, VX.V1 - JUNCTION_ARM, HZ.H1, 4.4],
-                [VX.V1 + JUNCTION_ARM, HZ.H1, VX.V2 - JUNCTION_ARM, HZ.H1, 4.4],
-                [VX.V2 + JUNCTION_ARM, HZ.H1, VX.V3 - JUNCTION_ARM, HZ.H1, 4.4],
-                // H2 (Main EW spine)
-                [VX.V1 + JUNCTION_ARM, HZ.H2, VX.V2 - JUNCTION_ARM, HZ.H2, 4.4],
-                [VX.V2 + JUNCTION_ARM, HZ.H2, VX.V3 - JUNCTION_ARM, HZ.H2, 4.4],
-                [VX.V3 + JUNCTION_ARM, HZ.H2, VX.V4 - JUNCTION_ARM, HZ.H2, 4.4],
-                [VX.V4 + JUNCTION_ARM, HZ.H2, VX.V5 - JUNCTION_ARM, HZ.H2, 4.4],
-                [VX.V5 + JUNCTION_ARM, HZ.H2, VX.V6 - JUNCTION_ARM, HZ.H2, 4.4],
-                [VX.V6 + JUNCTION_ARM, HZ.H2, VX.V7 - JUNCTION_ARM, HZ.H2, 4.4],
-                // Diagonal East Entrance Avenue (covers full 5.8m black corridor above Plots 1-6)
-                [VX.V7 + 0.6, 19.3, 92.0, -6.3, 5.8],
-                // Plot 1 / Park-1 stub road (centered cleanly between Plot 1 and Park-1)
-                [73.2, 5.4, 76.8, 12.2, 4.2]
-            ];
-            const tilePlacements = [];
-            segments.forEach(([x0, z0, x1, z1, width]) => {
-                const dx = x1 - x0, dz = z1 - z0;
-                const len = Math.hypot(dx, dz);
-                if (len < 0.3) return;
-                const yaw = Math.atan2(-dz, dx);
-                const tiles = Math.max(1, Math.round(len / 3.2));
-                const tileLen = len / tiles;
-                const sx = tileLen / 2.0; // RoadStraight base X length is 2.0m
-                const sz = width / 4.6;   // RoadStraight base Z width is 4.6m
-                for (let t = 0; t < tiles; t++) {
-                    const f = (t + 0.5) / tiles;
-                    tilePlacements.push({ x: x0 + dx * f, z: z0 + dz * f, yaw, sx, sz });
-                }
             });
-            instanceModule(modules.RoadStraight, tilePlacements, 'RoadStraight');
+            layoutWorldGroup.add(roadRoot);
             if (renderer) renderer.shadowMap.needsUpdate = true;
-        }, error => console.error('Downloaded roads could not load:', error));
-    }
-
-    function createGrassTurfTexture() {
-        const canvas = document.createElement('canvas');
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#3a7a38';
-        ctx.fillRect(0, 0, 256, 256);
-        // Subtle natural mowed turf stripes & fine blade texture
-        for (let x = 0; x < 256; x += 32) {
-            ctx.fillStyle = (x / 32) % 2 === 0 ? 'rgba(68, 138, 62, 0.25)' : 'rgba(42, 95, 40, 0.22)';
-            ctx.fillRect(x, 0, 32, 256);
-        }
-        for (let i = 0; i < 3200; i++) {
-            const gx = (i * 73) % 256;
-            const gy = (i * 137) % 256;
-            ctx.fillStyle = i % 3 === 0 ? '#4e9144' : i % 3 === 1 ? '#2d632b' : '#3d8038';
-            ctx.fillRect(gx, gy, 2, 3);
-        }
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(0.18, 0.18);
-        if (THREE.sRGBEncoding) tex.encoding = THREE.sRGBEncoding;
-        tex.needsUpdate = true;
-        return tex;
+        }, error => console.error('Cut-to-cut roads could not load:', error));
     }
 
     function setupParkLawns() {
@@ -771,54 +641,19 @@
         lawnGroup.name = 'ParkGreenLawns';
         layoutWorldGroup.add(lawnGroup);
 
-        const grassMat = new THREE.MeshLambertMaterial({
-            map: createGrassTurfTexture(),
-            fog: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -4,
-            polygonOffsetUnits: -8
-        });
-
-        // Cover only the 4 painted park graphics & text labels cleanly while leaving roads/plots untouched
-        const parkPolys = [
-            // Park-1 (East entrance garden)
-            [[76.8, 2.5], [90.8, -3.5], [91.0, 9.8], [80.6, 13.8], [76.8, 7.6]],
-            // Park-2 (SW garden)
-            [[-60.8, 23.0], [-44.6, 23.0], [-44.6, 46.8], [-49.8, 45.2], [-54.8, 41.2], [-59.5, 34.5]],
-            // Park-3 (West playground park)
-            [[-77.8, -33.8], [-59.9, -33.8], [-59.9, 15.6], [-64.8, 15.6], [-71.2, -1.5], [-76.2, -20.5]],
-            // Park-4 (NW pocket park)
-            [[-94.0, -59.2], [-75.3, -59.2], [-75.3, -38.4], [-81.2, -38.4], [-88.2, -49.5]]
-        ];
-
-        parkPolys.forEach((pts, idx) => {
-            const shape = new THREE.Shape();
-            // Shape lies in XY; after rotation.x = -PI/2, world X = X and world Z = -Y
-            pts.forEach(([x, z], i) => {
-                if (i === 0) shape.moveTo(x, -z);
-                else shape.lineTo(x, -z);
-            });
-            shape.closePath();
-            const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), grassMat);
-            mesh.name = 'ParkLawn-' + (idx + 1);
-            mesh.rotation.x = -Math.PI / 2;
-            mesh.position.y = 0.024;
-            mesh.receiveShadow = true;
-            mesh.castShadow = false;
-            lawnGroup.add(mesh);
-        });
-
-        // Clean stone paths, circular patios, safety mats & Park-2 water pond inside the parks
+        // Clean park lawns are baked pixel-exact cut-to-cut into the layout ground texture;
+        // add crisp stone walkways, circular gazebo patios, Park-2 pond, and rubber playground mats on top.
         const stoneMat = new THREE.MeshLambertMaterial({ color: 0xd6cfc2, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
         const playMat = new THREE.MeshLambertMaterial({ color: 0xc26d47, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
         const pondRimMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
         const pondWaterMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
 
-        function addFlatDisc(mat, x, z, radius, y = 0.032) {
+        function addFlatDisc(mat, x, z, radius, y = 0.028) {
             const m = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), mat);
             const propM = metricPropMatrix(new THREE.Vector3(x, y, z), 0, 1);
             m.matrixAutoUpdate = false;
             m.matrix.copy(propM.multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2)));
+            m.renderOrder = 13;
             m.receiveShadow = true;
             lawnGroup.add(m);
         }
@@ -827,8 +662,9 @@
             const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
             const geo = new THREE.PlaneGeometry(len, width);
             const m = new THREE.Mesh(geo, stoneMat);
-            m.position.set((x0 + x1) / 2, 0.030, (z0 + z1) / 2);
+            m.position.set((x0 + x1) / 2, 0.026, (z0 + z1) / 2);
             m.rotation.set(-Math.PI / 2, 0, Math.atan2(-dz, dx), 'YXZ');
+            m.renderOrder = 13;
             m.receiveShadow = true;
             lawnGroup.add(m);
         }
@@ -843,13 +679,13 @@
         // Park-2 circular patio plaza under gazebo, garden path & natural pond
         addFlatDisc(stoneMat, -54.2, 29.8, 2.25);
         addFlatDisc(playMat, -49.2, 26.8, 1.80);
-        addFlatDisc(pondRimMat, -53.2, 38.2, 3.00, 0.029);
-        addFlatDisc(pondWaterMat, -53.2, 38.2, 2.60, 0.033);
+        addFlatDisc(pondRimMat, -53.2, 38.2, 3.00, 0.026);
+        addFlatDisc(pondWaterMat, -53.2, 38.2, 2.60, 0.030);
 
         // Park-1 central gazebo patio & walkway
         addFlatDisc(stoneMat, 84.2, 6.2, 2.25);
 
-        // Park-4 playground mats & east bench strip
+        // Park-4 playground mats
         addFlatDisc(playMat, -83.4, -52.5, 2.10);
         addFlatDisc(playMat, -80.2, -44.8, 1.85);
     }
