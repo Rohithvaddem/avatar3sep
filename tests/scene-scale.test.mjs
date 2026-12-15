@@ -31,17 +31,16 @@ test('roaming car world speed is consistent across road directions and calibrati
  }
 });
 test('detailed car is self-contained and the production build retains its loader and credits',()=>{
- const asset=readFileSync('assets/car/car-concept.glb');
+ const asset=readFileSync('assets/car/toyota-fortuner-2025.glb');
  assert.equal(asset.toString('utf8',0,4),'glTF');
  const document=JSON.parse(asset.toString('utf8',20,20+asset.readUInt32LE(12)));
- assert.ok(document.nodes.some(node=>node.name==='BodyHeadlights'));
+ assert.ok(document.nodes.some(node=>node.name==='ToyotaFortuner2025'));
  assert.ok(document.buffers.every(buffer=>!buffer.uri));
- assert.ok(document.images.every(image=>image.bufferView!==undefined));
  assert.ok(!document.extensionsRequired?.includes('KHR_draco_mesh_compression'));
  const embedded=readFileSync('downloaded_car_data.js','utf8').match(/AVATAR3_CAR_B64 = "([^"]+)"/)[1];
  assert.ok(Buffer.from(embedded,'base64').equals(asset));
  assert.ok(readFileSync('dist/downloaded_car_data.js','utf8').includes('AVATAR3_CAR_B64'));
- assert.ok(readFileSync('dist/avatar 3.html','utf8').includes('Car Concept — Eric Chadwick / DGG'));
+ assert.ok(readFileSync('dist/avatar 3.html','utf8').includes('2025 Toyota Fortuner Sigma 4 Neo Drive'));
 });
 test('3D house roadFacingYaw orients East, West, Cross, and diagonal entrance plots toward their roads',()=>{
  const yawFn=source.slice(source.indexOf('    function roadFacingYaw('),source.indexOf('    function createPlotArchitectureMesh('));

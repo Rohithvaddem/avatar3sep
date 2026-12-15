@@ -350,7 +350,6 @@
         if (singleCarMesh) singleCarMesh.traverse(object => { object.castShadow = false; });
         setupStreetLights();
         setupDownloadedRoads();
-        setupRoadDividers();
         setupParkLawns();
         setupDownloadedLandscaping();
 
@@ -649,46 +648,6 @@
             layoutWorldGroup.add(roadRoot);
             if (renderer) renderer.shadowMap.needsUpdate = true;
         }, error => console.error('Cut-to-cut roads could not load:', error));
-    }
-
-    /**
-     * Place uniform instanced concrete road dividers along the exact center of every road segment.
-     */
-    function setupRoadDividers() {
-        const placements = window.AVATAR3_DIVIDER_PLACEMENTS;
-        if (!THREE.GLTFLoader || !window.AVATAR3_DIVIDER_B64 || !Array.isArray(placements) || !placements.length) return;
-        const bytes = Uint8Array.from(atob(window.AVATAR3_DIVIDER_B64), c => c.charCodeAt(0));
-        new THREE.GLTFLoader().parse(bytes.buffer, '', gltf => {
-            let sourceMesh = null;
-            gltf.scene.traverse(obj => { if (!sourceMesh && obj.isMesh) sourceMesh = obj; });
-            if (!sourceMesh || !sourceMesh.geometry) return;
-            const mat = Array.isArray(sourceMesh.material) ? sourceMesh.material[0] : sourceMesh.material;
-            if (mat) {
-                mat.fog = false;
-                if (mat.map && renderer) {
-                    mat.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-                    mat.map.needsUpdate = true;
-                }
-            }
-            const inst = new THREE.InstancedMesh(sourceMesh.geometry, mat, placements.length);
-            inst.name = 'RoadDividers';
-            inst.position.y = 0.052;
-            inst.castShadow = false;
-            inst.receiveShadow = true;
-            inst.renderOrder = 14;
-            const dummy = new THREE.Object3D();
-            for (let i = 0; i < placements.length; i++) {
-                const [x, z, yaw] = placements[i];
-                dummy.position.set(x, 0, z);
-                dummy.rotation.set(0, yaw, 0);
-                dummy.scale.set(1, 1, 1);
-                dummy.updateMatrix();
-                inst.setMatrixAt(i, dummy.matrix);
-            }
-            inst.instanceMatrix.needsUpdate = true;
-            layoutWorldGroup.add(inst);
-            if (renderer) renderer.shadowMap.needsUpdate = true;
-        }, error => console.error('Road dividers could not load:', error));
     }
 
     function setupParkLawns() {
@@ -1693,7 +1652,7 @@
                 const size = bounds.getSize(new THREE.Vector3());
                 const center = bounds.getCenter(new THREE.Vector3());
                 const dimensions = new THREE.Group();
-                dimensions.scale.set(2.05 / size.x, 1.35 / size.y, 4.7 / size.z);
+                dimensions.scale.set(1.88 / size.x, 1.78 / size.y, 4.78 / size.z);
                 dimensions.position.y = 0.05;
                 car.position.set(-center.x, -bounds.min.y, -center.z);
                 dimensions.add(car); heading.add(dimensions);
@@ -1703,7 +1662,7 @@
                     const materials = Array.isArray(object.material) ? object.material : [object.material];
                     materials.forEach(material => {
                         const name = String(material.name || '').toLowerCase();
-                        if (name.includes('glass')) { material.transmission = 0; material.transparent = true; material.opacity = .45; material.depthWrite = false; }
+                        if (name.includes('glass') || name.includes('tintedglass')) { material.transmission = 0; material.transparent = true; material.opacity = .52; material.depthWrite = false; }
                         if (name.includes('headlight')) headlightMat = material;
                         if (name.includes('brakelight')) taillightMat = material;
                     });
@@ -1716,7 +1675,7 @@
                     group.userData.wheels.push(object);
                 });
                 group.userData.modelLoaded = true;
-                group.userData.worldDimensions = { length:4.7, width:2.05, height:1.35 };
+                group.userData.worldDimensions = { length: 4.78, width: 1.88, height: 1.78 };
                 applyLightingMode(currentLightingMode);
             }, error => console.error('Detailed car could not load:', error));
         };
@@ -1728,12 +1687,82 @@
             document.body.appendChild(script);
         }
 
-        // Follow the paved lane between the 176/167 and 157/166 plot rows.
-        const laneX = (828 / 2500 - 0.5) * LAYOUT_WIDTH;
-        const wholeLayoutWaypoints = [450, 932].map(top => ({
-            x: laneX,
-            z: (top / 1579 - 0.5) * LAYOUT_HEIGHT
-        }));
+        // Continuous closed-loop route visiting EVERY road corridor across the layout (staying strictly on asphalt).
+        const VX = { V0: -73.60, V1: -57.65, V2: -41.95, V3: -25.95, V4: -10.00, V5: 5.90, V6: 23.10, V7: 41.10 };
+        const HZ = { H1: -36.25, H2: 18.45 };
+        const diagPt = xVal => ({ x: xVal, z: 18.01 - 0.5148 * (xVal - 44.0) });
+        const diagEnd = diagPt(91.0);
+        const p1Junc = { x: 72.10, z: 3.54 };
+        const p1Park1End = { x: 76.95, z: 12.95 };
+        const wholeLayoutWaypoints = [];
+        const pushPt = (x, z) => {
+            const last = wholeLayoutWaypoints[wholeLayoutWaypoints.length - 1];
+            if (last && Math.hypot(x - last.x, z - last.z) < 0.05) return;
+            wholeLayoutWaypoints.push({ x, z });
+        };
+        const pushSpur = (sx, sz, ex, ez, r = 0.30) => {
+            const dx = ex - sx, dz = ez - sz;
+            const len = Math.hypot(dx, dz) || 1;
+            const ux = dx / len, uz = dz / len;
+            const rx = -uz, rz = ux;
+            const tip = Math.max(0.4, len - r);
+            const tx = sx + ux * tip, tz = sz + uz * tip;
+            pushPt(sx + rx * r, sz + rz * r);
+            pushPt(tx + rx * r, tz + rz * r);
+            for (const ang of [Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75]) {
+                pushPt(tx + ux * Math.sin(ang) * r + rx * Math.cos(ang) * r,
+                    tz + uz * Math.sin(ang) * r + rz * Math.cos(ang) * r);
+            }
+            pushPt(tx - rx * r, tz - rz * r);
+            pushPt(sx - rx * r, sz - rz * r);
+            pushPt(sx, sz);
+        };
+
+        // Start at H2 x V1 -> tour V1, V0, H1, V2, Curve A, V3, H2, V4..V7, Diagonal Entrance & Plot 1 / Park-1!
+        pushPt(VX.V1, HZ.H2);
+        pushPt(VX.V1, HZ.H1);
+        pushSpur(VX.V1, HZ.H1, VX.V1, -55.4);                       // V1 North
+        pushPt(VX.V0, HZ.H1);
+        pushSpur(VX.V0, HZ.H1, VX.V0, -55.4);                       // V0 (Park-4 corridor)
+        pushSpur(VX.V0, HZ.H1, -78.4, HZ.H1, 0.24);                 // H1 West Gate stub
+        pushPt(VX.V1, HZ.H1);
+        pushPt(VX.V2, HZ.H1);
+        pushSpur(VX.V2, HZ.H1, VX.V2, -55.4);                       // V2 North
+        pushSpur(VX.V2, HZ.H1, VX.V2, 43.8);                        // V2 Middle (H1->H2) & South end
+        pushPt(-30.4, HZ.H1);                                       // H1 -> Curve A
+        pushPt(-27.8, -35.8);
+        pushPt(-26.3, -34.2);
+        pushPt(VX.V3, -31.8);                                       // Curve A into V3 North
+        pushPt(VX.V3, HZ.H2);
+        pushSpur(VX.V3, HZ.H2, VX.V3, 52.0);                        // V3 South
+        pushPt(VX.V2, HZ.H2);
+        pushPt(VX.V1, HZ.H2);
+        pushSpur(VX.V1, HZ.H2, VX.V1 + 0.15, 22.3, 0.24);           // V1 South Park-2 stub
+        pushPt(VX.V2, HZ.H2);
+        pushPt(VX.V3, HZ.H2);
+        pushPt(VX.V4, HZ.H2);
+        pushSpur(VX.V4, HZ.H2, VX.V4, -29.0);                       // V4 North
+        pushSpur(VX.V4, HZ.H2, VX.V4, 55.2);                        // V4 South
+        pushPt(VX.V5, HZ.H2);
+        pushSpur(VX.V5, HZ.H2, VX.V5, -29.0);                       // V5 North
+        pushSpur(VX.V5, HZ.H2, VX.V5, 53.6);                        // V5 South
+        pushPt(VX.V6, HZ.H2);
+        pushSpur(VX.V6, HZ.H2, VX.V6, -29.0);                       // V6 North
+        pushSpur(VX.V6, HZ.H2, VX.V6, 49.0);                        // V6 South
+        pushPt(VX.V7, HZ.H2);
+        pushSpur(VX.V7, HZ.H2, VX.V7, -29.2);                       // V7 North
+        pushSpur(VX.V7, HZ.H2, VX.V7, 44.2);                        // V7 South
+        pushPt(43.2, 18.42);
+        pushPt(p1Junc.x, p1Junc.z);
+        pushSpur(p1Junc.x, p1Junc.z, p1Park1End.x, p1Park1End.z, 0.26); // Plot 1 / Park-1 divider road
+        pushSpur(p1Junc.x, p1Junc.z, diagEnd.x, diagEnd.z, 0.30);       // Diagonal East Entrance Gate
+        pushPt(43.2, 18.42);
+        pushPt(VX.V7, HZ.H2);
+        pushPt(VX.V6, HZ.H2);
+        pushPt(VX.V5, HZ.H2);
+        pushPt(VX.V4, HZ.H2);
+        pushPt(VX.V3, HZ.H2);
+        pushPt(VX.V2, HZ.H2);
 
         singleCarMesh = group;
         singleCarMesh.position.set(wholeLayoutWaypoints[0].x, .06 / calibration.scale, wholeLayoutWaypoints[0].z);
@@ -1743,11 +1772,11 @@
             mesh: singleCarMesh,
             waypoints: wholeLayoutWaypoints,
             targetIndex: 1,
-            speed: 5.5, // metres per second (19.8 km/h), independent of layout scale
-            currentYaw: 0
+            speed: 8.5, // metres per second (~30.6 km/h) touring all layout roads
+            currentYaw: Math.PI
         };
 
-        console.log('Detailed licensed car follows the layout road route at 19.8 km/h.');
+        console.log('2025 Toyota Fortuner tours every layout road continuously.');
     }
 
     function lerpAngle(start, end, amount) {
