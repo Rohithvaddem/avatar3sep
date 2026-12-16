@@ -1878,7 +1878,7 @@
 
             Object.keys(plotGroups)
                 .map(Number)
-                .filter(n => n > 0 && n % 5 === 0)
+                .filter(n => n > 0 && n % 20 === 0)
                 .sort((a, b) => a - b)
                 .forEach(n => {
                     const pNo = String(n);
