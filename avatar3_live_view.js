@@ -52,24 +52,18 @@
     let beaconRing = null;
     let beaconLight = null;
 
-    // Single Roaming Car + Parked 5th-House Fortuners + Walk/Drive Simulator State
+    // Single Roaming Car + Walk Simulator State
     let singleCarMesh = null;
     let singleCarState = null;
     let headlightMat = null;
     let taillightMat = null;
     let fortunerTemplatePromise = null;
-    const parkedCarEntries = [];     // { plotNo, localPos, localYaw, worldPos, worldYaw, active }
-    const parkedCarBatches = [];     // { mesh, source }
-    let parkedCarGroup = null;
-    let drivableCarGroup = null;
-    let drivableCarState = null;
-    let simMode = 'orbit';           // 'orbit' | 'walk' | 'drive'
+    let simMode = 'orbit';           // 'orbit' | 'walk'
     const simKeys = {};
     const simPlayerPos = new THREE.Vector3();
     let simYaw = 0;
     let simPitch = -0.05;
     let savedOrbitState = null;
-    let nearbyParkedIndex = -1;
     let lastFrameTime = performance.now();
 
     // Camera animation state
@@ -365,8 +359,7 @@
         setupDownloadedRoads();
         setupParkLawns();
         setupDownloadedLandscaping();
-        setupParkedFortuners();
-        setupWalkDriveSimulator();
+        setupWalkSimulator();
 
         // 11. Highlight Beacon
         setupBeacon();
@@ -1815,7 +1808,7 @@
         console.log('2025 Toyota Fortuner tours every layout road continuously.');
     }
 
-    function computeRoadParkingSpot(plotNo, group, detail) {
+    function computeRoadSpawnSpot(plotNo, group, detail) {
         const yaw = roadFacingYaw(group, detail);
         const dirX = Math.sin(yaw), dirZ = Math.cos(yaw);
         const px = group.position.x, pz = group.position.z;
@@ -1828,9 +1821,7 @@
             const ux = Math.cos(diagYaw), uz = -Math.sin(diagYaw);
             const sx = Math.sin(diagYaw), sz = Math.cos(diagYaw);
             const proj = (px - 44.0) * ux + (pz - 18.01) * uz;
-            const cx = 44.0 + proj * ux + sx * 0.78;
-            const cz = 18.01 + proj * uz + sz * 0.78;
-            return { pos: new THREE.Vector3(cx, 0.055, cz), yaw: Math.atan2(ux, uz) };
+            return { pos: new THREE.Vector3(44.0 + proj * ux + sx * 0.78, 0.055, 18.01 + proj * uz + sz * 0.78), yaw: Math.atan2(ux, uz) };
         }
         if (Math.abs(dirX) >= Math.abs(dirZ)) {
             let bestRx = VX[0], bestDist = Infinity;
@@ -1838,9 +1829,7 @@
                 const d = Math.abs(rx - px);
                 if ((rx - px) * dirX > 0 && d < bestDist) { bestDist = d; bestRx = rx; }
             }
-            if (!Number.isFinite(bestDist)) {
-                bestRx = VX.reduce((a, b) => Math.abs(b - px) < Math.abs(a - px) ? b : a, VX[0]);
-            }
+            if (!Number.isFinite(bestDist)) bestRx = VX.reduce((a, b) => Math.abs(b - px) < Math.abs(a - px) ? b : a, VX[0]);
             const sideSign = px < bestRx ? -1 : 1;
             return { pos: new THREE.Vector3(bestRx + sideSign * 0.72, 0.055, pz), yaw: sideSign < 0 ? 0 : Math.PI };
         }
@@ -1849,87 +1838,9 @@
         return { pos: new THREE.Vector3(px, 0.055, bestRz + sideSignZ * 0.72), yaw: sideSignZ < 0 ? Math.PI / 2 : -Math.PI / 2 };
     }
 
-    function updateParkedFortunerInstance(idx) {
-        const entry = parkedCarEntries[idx];
-        if (!entry || !parkedCarBatches.length) return;
-        let mat;
-        if (!entry.active) {
-            mat = new THREE.Matrix4().makeScale(0, 0, 0);
-        } else {
-            // World-space uniform 1:1 SUV placement transformed cleanly into layout local space
-            const worldMat = new THREE.Matrix4().makeTranslation(entry.worldPos.x, entry.worldPos.y, entry.worldPos.z)
-                .multiply(new THREE.Matrix4().makeRotationY(entry.worldYaw));
-            layoutWorldGroup.updateMatrixWorld(true);
-            mat = new THREE.Matrix4().copy(layoutWorldGroup.matrixWorld).invert().multiply(worldMat);
-        }
-        parkedCarBatches.forEach(batch => {
-            batch.mesh.setMatrixAt(idx, mat.clone().multiply(batch.source));
-            batch.mesh.instanceMatrix.needsUpdate = true;
-        });
-    }
-
-    function setupParkedFortuners() {
-        loadFortunerTemplate().then(source => {
-            if (!source || !layoutWorldGroup) return;
-            parkedCarEntries.length = 0;
-            parkedCarBatches.length = 0;
-            layoutWorldGroup.updateMatrixWorld(true);
-            const rotRad = THREE.MathUtils.degToRad(calibration.rotation);
-
-            Object.keys(plotGroups)
-                .map(Number)
-                .filter(n => n > 0 && n % 20 === 0)
-                .sort((a, b) => a - b)
-                .forEach(n => {
-                    const pNo = String(n);
-                    const grp = plotGroups[pNo];
-                    if (!grp) return;
-                    const spot = computeRoadParkingSpot(pNo, grp, getPlotDetails(pNo));
-                    const wPos = spot.pos.clone().applyMatrix4(layoutWorldGroup.matrixWorld);
-                    const wYaw = spot.yaw + rotRad;
-                    parkedCarEntries.push({ plotNo: pNo, localPos: spot.pos, localYaw: spot.yaw, worldPos: wPos, worldYaw: wYaw, active: true });
-                });
-            if (!parkedCarEntries.length) return;
-
-            const prep = prepareFortunerClone(source);
-            const template = prep.dimensions;
-            template.updateMatrixWorld(true);
-            parkedCarGroup = new THREE.Group();
-            parkedCarGroup.name = 'FifthHouseFortuners';
-            layoutWorldGroup.add(parkedCarGroup);
-
-            template.traverse(obj => {
-                if (!obj.isMesh) return;
-                const inst = new THREE.InstancedMesh(obj.geometry, obj.material, parkedCarEntries.length);
-                inst.name = `ParkedFortuner-${obj.name}`;
-                inst.castShadow = false;
-                inst.receiveShadow = true;
-                inst.frustumCulled = false;
-                inst.userData.isParkedFortuner = true;
-                parkedCarGroup.add(inst);
-                parkedCarBatches.push({ mesh: inst, source: obj.matrixWorld.clone() });
-            });
-            for (let i = 0; i < parkedCarEntries.length; i++) updateParkedFortunerInstance(i);
-
-            // Prepare dedicated controllable Fortuner group in scene world coordinates (1:1 meters)
-            const drvPrep = prepareFortunerClone(source);
-            drivableCarGroup = new THREE.Group();
-            drivableCarGroup.name = 'PlayerFortuner';
-            drivableCarGroup.visible = false;
-            drivableCarGroup.add(drvPrep.dimensions);
-            drivableCarGroup.userData = { wheels: drvPrep.wheels, wheelRadius: 0.39, headlightMat: drvPrep.headlightMat, taillightMat: drvPrep.taillightMat };
-            scene.add(drivableCarGroup);
-            refreshSimulatorHud();
-        }).catch(err => console.error('Parked Fortuners setup failed:', err));
-    }
-
     function refreshSimulatorHud() {
         const walkBtn = document.getElementById('threeWalkModeBtn');
-        const nearestBtn = document.getElementById('threeNearestCarBtn');
-        const exitCarBtn = document.getElementById('threeExitCarBtn');
-        const speedBadge = document.getElementById('threeSimSpeedBadge');
         const guideBar = document.getElementById('threeSimControlsBar');
-        const promptBtn = document.getElementById('threeSimActionPrompt');
         const touchPad = document.getElementById('threeSimTouchPad');
         const guideDefault = document.getElementById('threeControlsGuide');
         const touchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
@@ -1937,23 +1848,17 @@
         if (walkBtn) {
             walkBtn.classList.toggle('active', simMode !== 'orbit');
             walkBtn.innerHTML = simMode === 'orbit'
-                ? '<i class="fa-solid fa-person-walking"></i><span>Walk &amp; Drive</span>'
+                ? '<i class="fa-solid fa-person-walking"></i><span>Walk Layout</span>'
                 : '<i class="fa-solid fa-xmark"></i><span>Exit Walk View</span>';
         }
-        if (nearestBtn) nearestBtn.hidden = simMode !== 'walk' || !parkedCarEntries.length;
-        if (exitCarBtn) exitCarBtn.hidden = simMode !== 'drive';
-        if (speedBadge) speedBadge.hidden = simMode !== 'drive';
         if (touchPad) touchPad.hidden = simMode === 'orbit' || !touchDevice;
         if (guideDefault) guideDefault.style.display = simMode === 'orbit' ? '' : 'none';
         if (guideBar) {
             guideBar.hidden = simMode === 'orbit';
             if (simMode === 'walk') {
-                guideBar.innerHTML = '<strong>Walk Mode:</strong> <b>W A S D</b> Move &bull; <b>Shift</b> Run &bull; <b>Move Mouse</b> Look Around &bull; <b>E / Click Car</b> Enter Fortuner &bull; <b>Esc</b> Exit';
-            } else if (simMode === 'drive') {
-                guideBar.innerHTML = '<strong>Fortuner Drive Mode:</strong> <b>W/S</b> Accelerate / Brake &bull; <b>A/D</b> Steer &bull; <b>Move Mouse</b> Look Around &bull; <b>E</b> Exit Car';
+                guideBar.innerHTML = '<strong>Walk Mode:</strong> <b>W A S D</b> Move &bull; <b>Shift</b> Run &bull; <b>Move Mouse</b> Look Around &bull; <b>Esc</b> Exit';
             }
         }
-        if (promptBtn && simMode !== 'walk') promptBtn.hidden = true;
     }
 
     function enterWalkMode(startPos, startYaw) {
@@ -1976,7 +1881,7 @@
             let localYaw = Math.PI * 0.45;
             if (selectedPlotNo && plotGroups[selectedPlotNo]) {
                 const grp = plotGroups[selectedPlotNo];
-                const spot = computeRoadParkingSpot(selectedPlotNo, grp, getPlotDetails(selectedPlotNo));
+                const spot = computeRoadSpawnSpot(selectedPlotNo, grp, getPlotDetails(selectedPlotNo));
                 localSpawn = spot.pos.clone().add(new THREE.Vector3(Math.sin(spot.yaw) * 2.2, 0, Math.cos(spot.yaw) * 2.2));
                 localYaw = spot.yaw + Math.PI;
             }
@@ -1992,67 +1897,9 @@
         try { Promise.resolve(renderer?.domElement?.requestPointerLock?.()).catch(() => {}); } catch (_) {}
     }
 
-    function enterFortuner(idx) {
-        const entry = parkedCarEntries[idx];
-        if (!entry || !entry.active || !drivableCarGroup) return;
-        if (simMode === 'orbit') {
-            savedOrbitState = { pos: camera.position.clone(), target: controls.target.clone() };
-        }
-        isCameraAnimating = false;
-        isAutoRotating = false;
-        controls.enabled = false;
-        hideHoverTooltip();
-        hidePlotModal();
-
-        entry.active = false;
-        updateParkedFortunerInstance(idx);
-        drivableCarGroup.position.set(entry.worldPos.x, 0.055 * calibration.scale, entry.worldPos.z);
-        drivableCarGroup.rotation.set(0, entry.worldYaw, 0);
-        drivableCarGroup.visible = true;
-
-        drivableCarState = {
-            entryIndex: idx,
-            pos: new THREE.Vector3(entry.worldPos.x, 0.055 * calibration.scale, entry.worldPos.z),
-            yaw: entry.worldYaw,
-            speed: 0,
-            camYawOffset: 0,
-            camPitch: 0.24,
-            lastMouseLookAt: 0
-        };
-        simMode = 'drive';
-        nearbyParkedIndex = -1;
-        refreshSimulatorHud();
-        try { Promise.resolve(renderer?.domElement?.requestPointerLock?.()).catch(() => {}); } catch (_) {}
-    }
-
-    function exitFortuner(returnToOrbit = false) {
-        if (!drivableCarState || !drivableCarGroup) return;
-        const { entryIndex, pos, yaw } = drivableCarState;
-        const entry = parkedCarEntries[entryIndex];
-        if (entry) {
-            entry.worldPos.copy(pos);
-            entry.worldYaw = yaw;
-            entry.active = true;
-            updateParkedFortunerInstance(entryIndex);
-        }
-        drivableCarGroup.visible = false;
-        drivableCarState = null;
-
-        if (returnToOrbit) return;
-        // Step out beside the left driver door
-        simPlayerPos.set(pos.x - Math.cos(yaw) * 2.2, 1.75, pos.z + Math.sin(yaw) * 2.2);
-        simYaw = yaw;
-        simPitch = -0.05;
-        simMode = 'walk';
-        camera.rotation.order = 'YXZ';
-        refreshSimulatorHud();
-    }
-
-    function exitWalkDriveMode() {
+    function exitWalkMode() {
         if (simMode === 'orbit') return;
-        if (simMode === 'drive') exitFortuner(true);
         simMode = 'orbit';
-        nearbyParkedIndex = -1;
         Object.keys(simKeys).forEach(k => delete simKeys[k]);
         if (document.pointerLockElement === renderer?.domElement) {
             try { document.exitPointerLock?.(); } catch (_) {}
@@ -2070,113 +1917,31 @@
     }
 
     function updateSimulator(dt) {
-        if (simMode === 'walk') {
-            const fwd = (simKeys.KeyW || simKeys.ArrowUp ? 1 : 0) - (simKeys.KeyS || simKeys.ArrowDown ? 1 : 0);
-            const strafe = (simKeys.KeyD || simKeys.ArrowRight ? 1 : 0) - (simKeys.KeyA || simKeys.ArrowLeft ? 1 : 0);
-            const speed = (simKeys.ShiftLeft || simKeys.ShiftRight) ? 12.5 : 6.2;
-            const moveLen = Math.hypot(fwd, strafe);
-            if (moveLen > 0) {
-                const fx = -Math.sin(simYaw), fz = -Math.cos(simYaw);
-                const rx = Math.cos(simYaw), rz = -Math.sin(simYaw);
-                const vx = (fx * fwd + rx * strafe) / moveLen;
-                const vz = (fz * fwd + rz * strafe) / moveLen;
-                simPlayerPos.x = THREE.MathUtils.clamp(simPlayerPos.x + vx * speed * dt, -340, 340);
-                simPlayerPos.z = THREE.MathUtils.clamp(simPlayerPos.z + vz * speed * dt, -340, 340);
-            }
-            simPlayerPos.y = 1.75;
-            camera.position.copy(simPlayerPos);
-            camera.rotation.set(simPitch, simYaw, 0, 'YXZ');
-
-            let bestIdx = -1, bestDist = 9.0;
-            for (let i = 0; i < parkedCarEntries.length; i++) {
-                const e = parkedCarEntries[i];
-                if (!e.active) continue;
-                const d = Math.hypot(e.worldPos.x - simPlayerPos.x, e.worldPos.z - simPlayerPos.z);
-                if (d < bestDist) { bestDist = d; bestIdx = i; }
-            }
-            nearbyParkedIndex = bestIdx;
-            const promptBtn = document.getElementById('threeSimActionPrompt');
-            const promptText = document.getElementById('threeSimPromptText');
-            if (promptBtn && promptText) {
-                promptBtn.hidden = bestIdx < 0;
-                if (bestIdx >= 0) promptText.textContent = `Enter Fortuner (House #${parkedCarEntries[bestIdx].plotNo}) · Press E`;
-            }
-        } else if (simMode === 'drive' && drivableCarState && drivableCarGroup) {
-            const d = drivableCarState;
-            const throttle = (simKeys.KeyW || simKeys.ArrowUp ? 1 : 0) - (simKeys.KeyS || simKeys.ArrowDown ? 1 : 0);
-            const steer = (simKeys.KeyA || simKeys.ArrowLeft ? 1 : 0) - (simKeys.KeyD || simKeys.ArrowRight ? 1 : 0);
-
-            if (throttle > 0) {
-                d.speed = Math.min(19.0, d.speed + (d.speed < 0 ? 28.0 : 12.5) * dt);
-            } else if (throttle < 0) {
-                d.speed = Math.max(-8.0, d.speed - (d.speed > 0 ? 26.0 : 10.0) * dt);
-            } else {
-                const decel = Math.sign(d.speed) * Math.min(Math.abs(d.speed), 7.5 * dt);
-                d.speed -= decel;
-            }
-
-            if (steer !== 0) {
-                const dirSign = d.speed < -0.25 ? -1 : 1;
-                const turnRate = (Math.abs(d.speed) > 0.35 ? Math.min(2.2, 1.0 + Math.abs(d.speed) * 0.14) : 1.15);
-                d.yaw += steer * dirSign * turnRate * dt;
-            }
-
-            d.pos.x = THREE.MathUtils.clamp(d.pos.x + Math.sin(d.yaw) * d.speed * dt, -340, 340);
-            d.pos.z = THREE.MathUtils.clamp(d.pos.z + Math.cos(d.yaw) * d.speed * dt, -340, 340);
-            drivableCarGroup.position.copy(d.pos);
-            drivableCarGroup.rotation.set(0, d.yaw, 0);
-
-            if (drivableCarGroup.userData?.wheels) {
-                const spinDelta = (d.speed * dt) / (drivableCarGroup.userData.wheelRadius || 0.39);
-                drivableCarGroup.userData.wheels.forEach(w => w.rotateOnAxis(w.userData.spinAxis, spinDelta));
-            }
-            if (drivableCarGroup.userData?.taillightMat) {
-                drivableCarGroup.userData.taillightMat.emissiveIntensity = throttle < 0 ? 2.4 : 0.65;
-            }
-
-            const kmh = Math.round(Math.abs(d.speed) * 3.6);
-            const speedBadge = document.getElementById('threeSimSpeedBadge');
-            if (speedBadge) speedBadge.textContent = `${kmh} km/h`;
-
-            if (Math.abs(d.speed) > 1.0 && performance.now() - d.lastMouseLookAt > 1400) {
-                d.camYawOffset = lerpAngle(d.camYawOffset, 0, Math.min(dt * 2.5, 0.12));
-            }
-            const lookYaw = d.yaw + d.camYawOffset;
-            const camDist = 7.4;
-            const horizDist = camDist * Math.cos(d.camPitch);
-            const camY = Math.max(1.1, 1.35 + camDist * Math.sin(d.camPitch));
-            camera.position.set(d.pos.x - Math.sin(lookYaw) * horizDist, camY, d.pos.z - Math.cos(lookYaw) * horizDist);
-            camera.lookAt(d.pos.x, 1.35, d.pos.z);
+        if (simMode !== 'walk') return;
+        const fwd = (simKeys.KeyW || simKeys.ArrowUp ? 1 : 0) - (simKeys.KeyS || simKeys.ArrowDown ? 1 : 0);
+        const strafe = (simKeys.KeyD || simKeys.ArrowRight ? 1 : 0) - (simKeys.KeyA || simKeys.ArrowLeft ? 1 : 0);
+        const speed = (simKeys.ShiftLeft || simKeys.ShiftRight) ? 12.5 : 6.2;
+        const moveLen = Math.hypot(fwd, strafe);
+        if (moveLen > 0) {
+            const fx = -Math.sin(simYaw), fz = -Math.cos(simYaw);
+            const rx = Math.cos(simYaw), rz = -Math.sin(simYaw);
+            const vx = (fx * fwd + rx * strafe) / moveLen;
+            const vz = (fz * fwd + rz * strafe) / moveLen;
+            simPlayerPos.x = THREE.MathUtils.clamp(simPlayerPos.x + vx * speed * dt, -340, 340);
+            simPlayerPos.z = THREE.MathUtils.clamp(simPlayerPos.z + vz * speed * dt, -340, 340);
         }
+        simPlayerPos.y = 1.75;
+        camera.position.copy(simPlayerPos);
+        camera.rotation.set(simPitch, simYaw, 0, 'YXZ');
     }
 
-    function setupWalkDriveSimulator() {
+    function setupWalkSimulator() {
         const walkBtn = document.getElementById('threeWalkModeBtn');
-        const nearestBtn = document.getElementById('threeNearestCarBtn');
-        const exitCarBtn = document.getElementById('threeExitCarBtn');
-        const promptBtn = document.getElementById('threeSimActionPrompt');
         const touchPad = document.getElementById('threeSimTouchPad');
 
         walkBtn?.addEventListener('click', () => {
             if (simMode === 'orbit') enterWalkMode();
-            else exitWalkDriveMode();
-        });
-        nearestBtn?.addEventListener('click', () => {
-            if (!parkedCarEntries.length) return;
-            let bestIdx = -1, bestDist = Infinity;
-            for (let i = 0; i < parkedCarEntries.length; i++) {
-                const e = parkedCarEntries[i];
-                if (!e.active) continue;
-                const d = Math.hypot(e.worldPos.x - simPlayerPos.x, e.worldPos.z - simPlayerPos.z);
-                if (d < bestDist) { bestDist = d; bestIdx = i; }
-            }
-            if (bestIdx >= 0) enterFortuner(bestIdx);
-        });
-        exitCarBtn?.addEventListener('click', () => {
-            if (simMode === 'drive') exitFortuner(false);
-        });
-        promptBtn?.addEventListener('click', () => {
-            if (simMode === 'walk' && nearbyParkedIndex >= 0) enterFortuner(nearbyParkedIndex);
+            else exitWalkMode();
         });
 
         touchPad?.querySelectorAll('[data-key]').forEach(btn => {
@@ -2195,11 +1960,8 @@
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
                 simKeys[e.code] = true;
                 if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-            } else if ((e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
-                if (simMode === 'drive') exitFortuner(false);
-                else if (simMode === 'walk' && nearbyParkedIndex >= 0) enterFortuner(nearbyParkedIndex);
             } else if (e.code === 'Escape' && document.pointerLockElement !== renderer?.domElement) {
-                exitWalkDriveMode();
+                exitWalkMode();
             }
         });
 
@@ -2210,7 +1972,7 @@
         let lastCursor = null;
         const resetCursor = () => { lastCursor = null; };
         window.addEventListener('mousemove', e => {
-            if (!isActive || simMode === 'orbit') { resetCursor(); return; }
+            if (!isActive || simMode !== 'walk') { resetCursor(); return; }
             let dx = 0, dy = 0;
             if (document.pointerLockElement === renderer?.domElement) {
                 dx = e.movementX || 0;
@@ -2226,14 +1988,8 @@
                 return;
             }
             if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
-            if (simMode === 'walk') {
-                simYaw -= dx * 0.0036;
-                simPitch = THREE.MathUtils.clamp(simPitch - dy * 0.0028, -1.1, 1.1);
-            } else if (simMode === 'drive' && drivableCarState) {
-                drivableCarState.camYawOffset -= dx * 0.0036;
-                drivableCarState.camPitch = THREE.MathUtils.clamp(drivableCarState.camPitch + dy * 0.0024, 0.08, 0.72);
-                drivableCarState.lastMouseLookAt = performance.now();
-            }
+            simYaw -= dx * 0.0036;
+            simPitch = THREE.MathUtils.clamp(simPitch - dy * 0.0028, -1.1, 1.1);
         });
         window.addEventListener('blur', () => {
             Object.keys(simKeys).forEach(k => delete simKeys[k]);
@@ -2648,14 +2404,8 @@
             if (isSimActive() && simTouchLook?.id === e.pointerId) {
                 const dx = e.clientX - simTouchLook.x, dy = e.clientY - simTouchLook.y;
                 simTouchLook.x = e.clientX; simTouchLook.y = e.clientY;
-                if (simMode === 'walk') {
-                    simYaw -= dx * 0.0045;
-                    simPitch = THREE.MathUtils.clamp(simPitch - dy * 0.0035, -1.1, 1.1);
-                } else if (simMode === 'drive' && drivableCarState) {
-                    drivableCarState.camYawOffset -= dx * 0.0045;
-                    drivableCarState.camPitch = THREE.MathUtils.clamp(drivableCarState.camPitch + dy * 0.003, 0.08, 0.72);
-                    drivableCarState.lastMouseLookAt = performance.now();
-                }
+                simYaw -= dx * 0.0045;
+                simPitch = THREE.MathUtils.clamp(simPitch - dy * 0.0035, -1.1, 1.1);
                 return;
             }
             if(touchStart?.id===e.pointerId && Math.hypot(e.clientX-touchStart.x,e.clientY-touchStart.y)>10) touchStart.moved=true;
@@ -2728,13 +2478,6 @@
             mouse.y = c.y;
 
             raycaster.setFromCamera(mouse, camera);
-            if (typeof parkedCarGroup !== 'undefined' && parkedCarGroup && parkedCarBatches.length && (!isSimActive() || simMode !== 'drive')) {
-                const carHits = raycaster.intersectObjects(parkedCarBatches.map(b => b.mesh), false);
-                if (carHits.length > 0 && typeof carHits[0].instanceId === 'number') {
-                    enterFortuner(carHits[0].instanceId);
-                    return;
-                }
-            }
             if (isSimActive()) return;
             const targets = [];
             Object.values(plotGroups).filter(group => group.visible && group.userData?.filterMatch!==false).forEach(group => group.traverseVisible(object => {
@@ -3218,7 +2961,7 @@
     window.activateAvatar3View = function(active) {
         isActive = active;
         if (!active) {
-            exitWalkDriveMode();
+            exitWalkMode();
             if (animFrameId) cancelAnimationFrame(animFrameId);
             animFrameId = null;
             hideHoverTooltip();
@@ -3264,16 +3007,11 @@
     window.getAvatar3SceneState = () => ({
         active: isActive, plotCount: Object.keys(plotGroups).length,
         simMode,
-        parkedFortunerCount: parkedCarEntries.length,
-        inCar: simMode === 'drive',
-        carSpeed: drivableCarState ? drivableCarState.speed : 0,
         carPosition: singleCarMesh ? singleCarMesh.position.toArray() : null,
         cameraPosition: camera ? camera.position.toArray() : null
     });
     window.enterAvatar3WalkMode = () => enterWalkMode();
-    window.enterAvatar3Fortuner = idx => enterFortuner(idx ?? 0);
-    window.exitAvatar3Fortuner = () => exitFortuner(false);
-    window.exitAvatar3WalkMode = () => exitWalkDriveMode();
+    window.exitAvatar3WalkMode = () => exitWalkMode();
 
     function setupSatelliteBackdrop() {
         // A single baked aerial surface prevents depth fighting and transparent sorting flicker.
