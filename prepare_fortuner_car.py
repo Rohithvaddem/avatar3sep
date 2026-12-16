@@ -103,7 +103,19 @@ def weld_decimate(P, N, I, cell_size):
     tris = tris[np.sort(keep_idx)]
     # Compact only referenced vertices
     used, new_idx = np.unique(tris.ravel(), return_inverse=True)
-    return outP[used].astype(np.float32), outN[used].astype(np.float32), new_idx.astype(np.uint32)
+    fP = outP[used].astype(np.float64)
+    fN = outN[used].astype(np.float64)
+    fT = new_idx.reshape(-1, 3)
+    # Recompute area-weighted smooth vertex normals cleanly from post-decimation geometry
+    v0, v1, v2 = fP[fT[:, 0]], fP[fT[:, 1]], fP[fT[:, 2]]
+    fn = np.cross(v1 - v0, v2 - v0)
+    smoothN = np.zeros_like(fP)
+    for k in range(3):
+        np.add.at(smoothN, fT[:, k], fn)
+    slen = np.linalg.norm(smoothN, axis=1, keepdims=True)
+    # Keep original normal where degenerate
+    fN = np.where(slen > 1e-8, smoothN / np.maximum(slen, 1e-8), fN)
+    return fP.astype(np.float32), fN.astype(np.float32), new_idx.astype(np.uint32)
 
 
 def main():
@@ -277,8 +289,8 @@ def main():
             if pivot is not None: nd["translation"] = [float(x) for x in pivot]
             ni = len(nodes); nodes.append(nd); child_nodes.append(ni)
 
-    # Cell sizes tuned for crisp SUV body lines & round wheels in a compact <650 KB GLB
-    add_mesh_prims("FortunerBody", body_buckets, lambda mn: 0.045 if mn in ("Ext_CarPaint", "Ext_Plastic_S", "Ext_Plast_R", "Ext_MetG") else 0.054)
+    # Cell sizes tuned for smooth SUV body paint & crisp trim in compact <900 KB GLB
+    add_mesh_prims("FortunerBody", body_buckets, lambda mn: 0.032 if mn == "Ext_CarPaint" else (0.044 if mn in ("Ext_Plastic_S", "Ext_Plast_R", "Ext_MetG") else 0.052))
     for wname in ("WheelFrontL", "WheelFrontR", "WheelRearL", "WheelRearR"):
         wb = wheel_buckets[wname]
         wp = np.vstack([v for b in wb.values() for v in b["P"]])
