@@ -401,6 +401,7 @@
         setupStreetLights();
         setupDownloadedRoads();
         setupPlotCompoundWalls();
+        setupLayoutPerimeterWall();
         setupParkLawns();
         setupDownloadedLandscaping();
         setupEntranceArch();
@@ -770,6 +771,117 @@
     }
 
     /**
+     * Build a high-end architectural perimeter compound wall around the entire layout boundary
+     * (open cleanly across the East Entrance Arch). Uses only 7 GPU InstancedMesh draw calls:
+     * dark granite plinth, warm sandstone panels, recessed dark-bronze reveal band, charcoal coping,
+     * spaced masonry piers with pier caps, and warm pillar-top lanterns synced to Day/Sunset/Night.
+     */
+    function setupLayoutPerimeterWall() {
+        const runs = window.AVATAR3_PERIMETER_WALL;
+        if (!layoutWorldGroup || !Array.isArray(runs) || !runs.length) return;
+        const old = layoutWorldGroup.getObjectByName('LayoutPerimeterWall');
+        if (old) layoutWorldGroup.remove(old);
+
+        const group = new THREE.Group();
+        group.name = 'LayoutPerimeterWall';
+        layoutWorldGroup.add(group);
+
+        const toLin = hex => {
+            const c = new THREE.Color(hex);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            return c;
+        };
+
+        const graniteMat = new THREE.MeshStandardMaterial({ color: toLin(0x343c47), roughness: 0.90, metalness: 0.05, fog: false });
+        const stoneWallMat = new THREE.MeshStandardMaterial({ color: toLin(0xc8bba4), roughness: 0.93, metalness: 0.0, fog: false });
+        const bronzeBandMat = new THREE.MeshStandardMaterial({ color: toLin(0x3a2d21), roughness: 0.65, metalness: 0.25, fog: false });
+        const copingMat = new THREE.MeshStandardMaterial({ color: toLin(0x212933), roughness: 0.88, metalness: 0.05, fog: false });
+        const pierLanternMat = new THREE.MeshStandardMaterial({
+            color: 0xfff7dc, emissive: 0xffdf9e, emissiveIntensity: 0.15, roughness: 0.22, fog: false
+        });
+        streetLightEmissiveMaterials.push(pierLanternMat);
+
+        const plinthH = 0.38, panelH = 1.16, bandH = 0.13, capH = 0.14;
+        const plinthY = 0.02 + plinthH / 2;
+        const panelY = 0.02 + plinthH + panelH / 2;
+        const bandY = 0.02 + plinthH + panelH - 0.22;
+        const capY = 0.02 + plinthH + panelH + capH / 2;
+
+        const plinthInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, plinthH, 0.36), graniteMat, runs.length);
+        const panelInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, panelH, 0.24), stoneWallMat, runs.length);
+        const bandInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, bandH, 0.28), bronzeBandMat, runs.length);
+        const capInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, capH, 0.40), copingMat, runs.length);
+        plinthInst.name = 'PerimeterGranitePlinth';
+        panelInst.name = 'PerimeterWallPanels';
+        bandInst.name = 'PerimeterBronzeBand';
+        capInst.name = 'PerimeterCopingCaps';
+
+        const pierMap = new Map();
+        const addPier = (px, pz) => {
+            const key = `${Math.round(px * 1.5)}:${Math.round(pz * 1.5)}`;
+            if (!pierMap.has(key)) pierMap.set(key, [px, pz]);
+        };
+
+        const m = new THREE.Matrix4();
+        const q = new THREE.Quaternion();
+        const p = new THREE.Vector3();
+        const s = new THREE.Vector3();
+
+        runs.forEach(([x0, z0, x1, z1], idx) => {
+            const dx = x1 - x0, dz = z1 - z0;
+            const len = Math.hypot(dx, dz);
+            const yaw = Math.atan2(-dz, dx);
+            const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+            q.setFromAxisAngle(_yAxis, yaw);
+
+            p.set(mx, plinthY, mz); s.set(len + 0.18, 1, 1); m.compose(p, q, s); plinthInst.setMatrixAt(idx, m);
+            p.set(mx, panelY, mz);  s.set(len + 0.06, 1, 1); m.compose(p, q, s); panelInst.setMatrixAt(idx, m);
+            p.set(mx, bandY, mz);   s.set(len + 0.08, 1, 1); m.compose(p, q, s); bandInst.setMatrixAt(idx, m);
+            p.set(mx, capY, mz);    s.set(len + 0.22, 1, 1); m.compose(p, q, s); capInst.setMatrixAt(idx, m);
+
+            const nPiers = Math.max(1, Math.round(len / 7.0));
+            for (let i = 0; i <= nPiers; i++) {
+                const t = i / nPiers;
+                addPier(x0 + dx * t, z0 + dz * t);
+            }
+        });
+        [plinthInst, panelInst, bandInst, capInst].forEach(inst => {
+            inst.receiveShadow = true;
+            inst.castShadow = false;
+            inst.instanceMatrix.needsUpdate = true;
+            group.add(inst);
+        });
+
+        const piers = Array.from(pierMap.values());
+        if (piers.length) {
+            const pierH = 2.02;
+            const pierInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, pierH, 0.56), stoneWallMat, piers.length);
+            const pierBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.66, 0.42, 0.66), graniteMat, piers.length);
+            const pierCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.70, 0.14, 0.70), copingMat, piers.length);
+            const lanternInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 8), pierLanternMat, piers.length);
+            pierInst.name = 'PerimeterPiers';
+            pierBaseInst.name = 'PerimeterPierBases';
+            pierCapInst.name = 'PerimeterPierCaps';
+            lanternInst.name = 'PerimeterPierLanterns';
+
+            q.identity();
+            s.set(1, 1, 1);
+            piers.forEach(([px, pz], i) => {
+                p.set(px, 0.02 + pierH / 2, pz);            m.compose(p, q, s); pierInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + 0.21, pz);                 m.compose(p, q, s); pierBaseInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + pierH + 0.07, pz);         m.compose(p, q, s); pierCapInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + pierH + 0.27, pz);         m.compose(p, q, s); lanternInst.setMatrixAt(i, m);
+            });
+            [pierInst, pierBaseInst, pierCapInst, lanternInst].forEach(inst => {
+                inst.receiveShadow = true;
+                inst.castShadow = false;
+                inst.instanceMatrix.needsUpdate = true;
+                group.add(inst);
+            });
+        }
+    }
+
+    /**
      * Build lush 3D trees across parks and boulevard
      */
     function setupDownloadedRoads() {
@@ -1010,65 +1122,65 @@
             lawnGroup.add(p);
         }
 
-        // ── Park-1: Flagship Entrance Welcome Garden (right beside the Entrance Arch) ──
+        // ── Park-1: Flagship Entrance Welcome Garden (strictly inside perimeter wall) ──
         const diagYaw = Math.atan2(24.71, 48.0);
-        addPaverPlaza(84.2, 6.2, 2.75);
-        addPathStrip(82.0, 2.0, 84.2, 6.2, 1.30);   // Entrance road walk to gazebo
-        addPathStrip(84.2, 6.2, 85.9, 9.8, 1.15);   // South garden spur
-        addPathStrip(79.3, 8.7, 84.2, 6.2, 1.15);   // West divider road walk to gazebo
-        addPathStrip(84.2, 6.2, 88.2, 4.1, 1.15);   // East seating walk
-        addBenchAlcove(80.6, 6.8, -0.45);
-        addBenchAlcove(87.8, 4.0, -0.45);
-        addBenchAlcove(84.4, 9.6, diagYaw);
+        addPaverPlaza(84.0, 5.8, 2.45);
+        addPathStrip(82.1, 2.0, 84.0, 5.8, 1.20);   // Entrance road walk to gazebo
+        addPathStrip(84.0, 5.8, 85.3, 8.8, 1.10);   // South garden spur
+        addPathStrip(79.6, 8.0, 84.0, 5.8, 1.10);   // West divider road walk to gazebo
+        addPathStrip(84.0, 5.8, 87.4, 4.1, 1.10);   // East seating walk
+        addBenchAlcove(80.8, 6.4, -0.45);
+        addBenchAlcove(87.0, 3.8, -0.45);
+        addBenchAlcove(84.2, 8.9, diagYaw);
 
-        // ── Park-2: Pond Garden & Gazebo ──
-        addPaverPlaza(-54.2, 29.8, 2.65);
-        addPathStrip(-56.2, 23.0, -54.2, 29.8, 1.25); // Entry from V1 cul-de-sac
-        addPathStrip(-54.2, 29.8, -49.2, 26.8, 1.10); // Spur to seesaw pad
-        addPathStrip(-54.2, 29.8, -51.6, 35.4, 1.25); // Walk to pond deck
-        addPathStrip(-51.6, 35.4, -48.6, 39.2, 1.05); // East bank stroll
-        addBenchAlcove(-56.8, 30.8, 0.70);
-        addBenchAlcove(-50.0, 32.8, -2.35);
-        addBenchAlcove(-48.6, 39.2, -2.35);
-        addSafetyPad(-49.2, 26.8, 2.05);
-        // Multi-ring pond basin + rippled water
-        addFlatDisc(pondRimMat, -53.2, 38.4, 3.28, 0.021, 32);
-        addFlatDisc(pondInnerRimMat, -53.2, 38.4, 2.94, 0.025, 32);
-        addFlatDisc(pondWaterMat, -53.2, 38.4, 2.70, 0.031, 32);
-        // Small wooden pond viewing deck aligned squarely with the walkway overlooking the water
+        // ── Park-2: Pond Garden & Gazebo (pond shifted east cleanly inside perimeter wall!) ──
+        addPaverPlaza(-53.0, 30.2, 2.35);
+        addPathStrip(-55.8, 23.4, -53.0, 30.2, 1.20); // Entry from V1 cul-de-sac
+        addPathStrip(-53.0, 30.2, -48.6, 26.8, 1.05); // Spur to seesaw pad
+        addPathStrip(-53.0, 30.2, -50.2, 35.0, 1.20); // Walk to pond deck
+        addPathStrip(-50.2, 35.0, -47.6, 39.8, 1.00); // East bank stroll
+        addBenchAlcove(-55.4, 30.8, 0.70);
+        addBenchAlcove(-49.4, 32.8, -2.35);
+        addBenchAlcove(-47.8, 40.2, -2.35);
+        addSafetyPad(-48.6, 26.8, 1.90);
+        // Multi-ring pond basin + rippled water (comfortably inside west perimeter wall!)
+        addFlatDisc(pondRimMat, -49.6, 37.8, 2.65, 0.021, 32);
+        addFlatDisc(pondInnerRimMat, -49.6, 37.8, 2.35, 0.025, 32);
+        addFlatDisc(pondWaterMat, -49.6, 37.8, 2.15, 0.031, 32);
+        // Small wooden pond viewing deck aligned squarely facing the pond
         const deckGrp = new THREE.Group();
-        deckGrp.position.set(-51.65, 0.10, 36.05);
-        deckGrp.rotation.y = -0.34;
-        const deckPlank = new THREE.Mesh(new THREE.BoxGeometry(2.60, 0.12, 1.55), timberDeckMat);
+        deckGrp.position.set(-49.8, 0.10, 35.15);
+        deckGrp.rotation.y = -0.10;
+        const deckPlank = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.12, 1.35), timberDeckMat);
         deckPlank.receiveShadow = true;
         deckPlank.castShadow = true;
         deckGrp.add(deckPlank);
-        [-1.12, -0.37, 0.37, 1.12].forEach(px => {
+        [-1.02, -0.34, 0.34, 1.02].forEach(px => {
             const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.08), deckRailMat);
-            post.position.set(px, 0.28, 0.64);
+            post.position.set(px, 0.28, 0.58);
             deckGrp.add(post);
         });
-        const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.06, 0.08), deckRailMat);
-        topRail.position.set(0, 0.55, 0.64);
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.06, 0.08), deckRailMat);
+        topRail.position.set(0, 0.55, 0.58);
         deckGrp.add(topRail);
         lawnGroup.add(deckGrp);
 
-        // ── Park-3: Main Family Playground ──
-        addPathStrip(-62.2, -31.0, -62.2, 11.4, 1.40); // Main stone promenade
+        // ── Park-3: Main Family Playground (pulled cleanly east inside straight west perimeter wall!) ──
+        addPathStrip(-61.4, -31.0, -61.4, 9.2, 1.30); // Main stone promenade
         // Connecting spur paths to every single play station
-        addPathStrip(-62.2, -25.8, -67.2, -25.8, 1.00);
-        addPathStrip(-62.2, -16.2, -64.8, -16.2, 1.00);
-        addPathStrip(-62.2, -7.2, -64.4, -7.2, 1.00);
-        addPathStrip(-67.6, -8.5, -70.4, -10.5, 0.85);
-        addPathStrip(-62.2, 2.0, -64.0, 2.0, 1.00);
+        addPathStrip(-61.4, -25.8, -65.8, -25.8, 0.95);
+        addPathStrip(-61.4, -16.8, -64.0, -16.8, 0.95);
+        addPathStrip(-61.4, -9.8, -65.0, -9.8, 0.90);
+        addPathStrip(-61.4, -3.5, -63.4, -3.5, 0.95);
+        addPathStrip(-61.4, 4.2, -62.4, 4.2, 0.95);
         // Clean paved bench alcoves flanking the promenade (never blocking walkers!)
-        [-21.0, -11.8, -2.5, 6.2].forEach(bz => addBenchAlcove(-63.45, bz, Math.PI / 2, 2.25, 1.08));
-        // Separate EPDM safety pads with contrasting kerb borders (zero overlaps!)
-        addSafetyPad(-69.0, -25.8, 2.50);                   // Swing Set
-        addSafetyPad(-66.8, -16.2, 2.70);                   // Slide Tower
-        addSafetyPad(-66.2, -7.2, 2.15);                    // Seesaw (dead-center!)
-        addSafetyPad(-70.8, -10.8, 1.65, sandboxDeckMat);   // Sandbox (dedicated pad!)
-        addSafetyPad(-65.8, 2.0, 2.15);                     // Merry-Go-Round
+        [-21.2, -13.2, -6.5, 0.5].forEach(bz => addBenchAlcove(-62.6, bz, Math.PI / 2, 2.10, 1.00));
+        // Separate EPDM safety pads with contrasting kerb borders (zero overlaps, inside wall!)
+        addSafetyPad(-67.6, -25.8, 2.30);                   // Swing Set
+        addSafetyPad(-66.0, -16.8, 2.45);                   // Slide Tower
+        addSafetyPad(-66.4, -9.8, 1.55, sandboxDeckMat);    // Sandbox (dedicated pad!)
+        addSafetyPad(-65.0, -3.5, 1.85);                    // Seesaw
+        addSafetyPad(-63.8, 4.2, 1.75);                     // Merry-Go-Round
 
         // ── Park-4: NW Pocket Playground ──
         addPaverPlaza(-80.4, -49.2, 1.65);
@@ -1077,8 +1189,8 @@
         addPathStrip(-80.4, -49.2, -80.2, -44.8, 0.95);
         addBenchAlcove(-77.8, -51.6, -Math.PI / 2, 2.25, 1.08);
         addBenchAlcove(-77.8, -46.8, -Math.PI / 2, 2.25, 1.08);
-        addSafetyPad(-83.4, -52.5, 2.25);
-        addSafetyPad(-80.2, -44.8, 2.00);
+        addSafetyPad(-83.4, -52.5, 2.15);
+        addSafetyPad(-80.2, -44.8, 1.95);
     }
 
     function addParkPolishingProps(parent) {
@@ -1139,39 +1251,38 @@
         };
 
         // ── Park-1: Lush Welcome Garden borders around the cross-axis gazebo plaza ──
-        [[81.8, 3.8], [86.0, 2.2], [86.6, 8.2], [81.9, 9.2]].forEach(([x, z]) => addShrubCluster(x, z, 5, 0.75, true));
-        [[80.0, 5.2], [88.4, 2.4], [87.4, 9.6], [83.2, 10.6]].forEach(([x, z]) => addShrubCluster(x, z, 3, 0.55, true));
-        [[83.1, 3.0], [81.5, 3.9], [80.4, 7.8], [87.2, 5.3]].forEach(([x, z]) => bollardItems.push([x, z]));
+        [[81.8, 3.6], [85.8, 2.4], [86.0, 7.8], [82.0, 8.6]].forEach(([x, z]) => addShrubCluster(x, z, 5, 0.65, true));
+        [[82.9, 3.0], [81.5, 4.0], [80.5, 7.4], [86.5, 5.0]].forEach(([x, z]) => bollardItems.push([x, z]));
 
-        // ── Park-2: Pond shoreline rocks, lily pads, lotus blooms & garden beds ──
-        for (let i = 0; i < 14; i++) {
-            const ang = 0.65 + (i / 13) * Math.PI * 1.35; // Keep wooden deck opening clear on NE edge
-            const rr = 3.02 + (i % 2) * 0.22;
+        // ── Park-2: Pond shoreline rocks, lily pads, lotus blooms & garden beds (inside wall!) ──
+        for (let i = 0; i < 12; i++) {
+            const ang = 0.65 + (i / 11) * Math.PI * 1.35; // Keep wooden deck opening clear
+            const rr = 2.42 + (i % 2) * 0.16;
             rockItems.push({
-                x: -53.2 + Math.cos(ang) * rr,
-                z: 38.4 + Math.sin(ang) * rr,
-                sx: 0.65 + (i % 3) * 0.26,
-                sy: 0.42 + (i % 2) * 0.22,
-                sz: 0.58 + ((i + 1) % 3) * 0.24,
+                x: -49.6 + Math.cos(ang) * rr,
+                z: 37.8 + Math.sin(ang) * rr,
+                sx: 0.55 + (i % 3) * 0.22,
+                sy: 0.36 + (i % 2) * 0.18,
+                sz: 0.50 + ((i + 1) % 3) * 0.20,
                 yaw: ang * 1.7
             });
         }
-        [[-54.4, 37.6], [-52.6, 39.6], [-53.9, 39.3], [-51.8, 38.6], [-54.8, 38.7], [-52.2, 37.4], [-53.4, 36.9]].forEach(([x, z], idx) => {
-            lilyItems.push({ x, z, s: 0.8 + (idx % 3) * 0.22, yaw: idx * 1.3 });
+        [[-50.5, 37.1], [-49.1, 38.7], [-50.2, 38.4], [-48.6, 37.9], [-50.8, 38.0], [-48.9, 37.0], [-49.6, 36.6]].forEach(([x, z], idx) => {
+            lilyItems.push({ x, z, s: 0.72 + (idx % 3) * 0.18, yaw: idx * 1.3 });
             if (idx % 2 === 0 || idx === 3) lotusItems.push({ x, z, color: idx % 4 === 0 ? 0xf472b6 : 0xfff1f2 });
         });
-        [[-57.2, 26.2], [-51.8, 26.0], [-56.6, 34.4], [-50.4, 31.0], [-49.8, 41.2], [-56.2, 41.4]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.72, true));
-        [[-55.6, 24.4], [-54.6, 27.6], [-52.8, 32.8], [-50.4, 34.6], [-49.4, 37.8]].forEach(([x, z]) => bollardItems.push([x, z]));
+        [[-56.4, 26.4], [-51.4, 26.0], [-54.8, 34.8], [-49.2, 31.2], [-47.6, 41.6]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.62, true));
+        [[-54.8, 25.2], [-53.6, 28.0], [-51.6, 32.6], [-49.6, 34.2], [-48.2, 38.0]].forEach(([x, z]) => bollardItems.push([x, z]));
 
-        // ── Park-3: Manicured promenade borders & playground accents ──
-        for (let z = -29.0; z <= 9.5; z += 5.5) {
-            addShrubCluster(-60.95, z, 3, 0.50, Math.abs(z) % 11 < 6);
+        // ── Park-3: Manicured promenade borders & playground accents (inside wall!) ──
+        for (let z = -28.0; z <= 7.5; z += 6.0) {
+            addShrubCluster(-60.35, z, 3, 0.44, Math.abs(z) % 12 < 6);
         }
-        [[-68.0, -29.4], [-71.8, -19.2], [-71.4, -14.0], [-69.2, -3.2], [-66.8, 5.8], [-64.8, 9.2]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.68, true));
-        [[-61.35, -28.0], [-61.35, -21.0], [-61.35, -14.0], [-61.35, -7.0], [-61.35, 0.0], [-61.35, 7.0]].forEach(([x, z]) => bollardItems.push([x, z]));
+        [[-69.6, -29.2], [-69.2, -20.0], [-68.0, -13.2], [-66.2, 2.0]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.58, true));
+        [[-60.7, -28.0], [-60.7, -21.0], [-60.7, -14.0], [-60.7, -7.0], [-60.7, 0.0], [-60.7, 7.0]].forEach(([x, z]) => bollardItems.push([x, z]));
 
         // ── Park-4: NW Pocket Playground beds & lamps ──
-        [[-86.4, -53.8], [-82.0, -55.2], [-83.4, -46.2], [-78.8, -42.6]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.65, true));
+        [[-85.2, -53.4], [-82.0, -55.2], [-83.0, -46.8], [-78.8, -42.8]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.58, true));
         [[-78.4, -49.2], [-81.4, -50.8], [-80.4, -47.0]].forEach(([x, z]) => bollardItems.push([x, z]));
 
         // Build GPU InstancedMeshes
@@ -1444,19 +1555,19 @@
             mountEquip(g, x, z, yaw, 0.96);
         }
 
-        // Park-3 Main Playground (sandbox separated cleanly onto its own pad, seesaw centered!)
-        addSwingSet(-69.0, -25.8, 0.22, 0.92);
-        addSlideTower(-66.8, -16.2, Math.PI / 2);
-        addSandbox(-70.8, -10.8, 0.20);
-        addSeesaw(-66.2, -7.2, 0.15, 0.92);
-        addMerryGoRound(-65.8, 2.0);
+        // Park-3 Main Playground (all stations tucked strictly inside west perimeter wall!)
+        addSwingSet(-67.6, -25.8, 0.22, 0.90);
+        addSlideTower(-66.0, -16.8, Math.PI / 2);
+        addSandbox(-66.4, -9.8, 0.20);
+        addSeesaw(-65.0, -3.5, 0.15, 0.90);
+        addMerryGoRound(-63.8, 4.2);
 
         // Park-2 Pond Garden & Gazebo
-        addSeesaw(-49.2, 26.8, -0.35, 0.85);
-        addParkGazebo(-54.2, 29.8, 0.40);
+        addSeesaw(-48.6, 26.8, -0.35, 0.85);
+        addParkGazebo(-53.0, 30.2, 0.40);
 
         // Park-1 Welcome Gazebo
-        addParkGazebo(84.2, 6.2, -0.45);
+        addParkGazebo(84.0, 5.8, -0.45);
 
         // Park-4 NW Pocket Playground
         addSwingSet(-83.4, -52.5, 0.55, 0.80);
@@ -1914,56 +2025,28 @@
             layoutWorldGroup.add(landscaping);
             const placements = [];
 
-            // Sample perimeter border chains by uniform arc-length, skipping the East Entrance gate
-            const northEastBorder = [[.119,.071],[.368,.082],[.372,.229],[.665,.265],[.681,.601],[.868,.425]];
-            const southWestBorder = [[.876,.535],[.861,.606],[.686,.754],[.644,.891],[.513,.945],[.341,.902],[.294,.824],[.253,.704],[.215,.510],[.187,.268],[.119,.071]];
-            const sampleChainEvenly = (chain, spacing = 4.4) => {
-                let carry = 0;
-                for (let i = 1; i < chain.length; i++) {
-                    const a = new THREE.Vector3((chain[i-1][0]-.5)*LAYOUT_WIDTH, 0, (chain[i-1][1]-.5)*LAYOUT_HEIGHT);
-                    const b = new THREE.Vector3((chain[i][0]-.5)*LAYOUT_WIDTH, 0, (chain[i][1]-.5)*LAYOUT_HEIGHT);
-                    const segLen = a.distanceTo(b);
-                    let d = carry;
-                    while (d <= segLen + 1e-4) {
-                        const position = a.clone().lerp(b, d / segLen);
-                        const nearPlot = Object.values(plotGroups).some(plot => plot.position.distanceTo(position) < 3.2);
-                        const nearGate = position.x > 85 && position.z > -8 && position.z < 1.5;
-                        if (!nearPlot && !nearGate) {
-                            placements.push({
-                                position,
-                                height: 3.4 + (placements.length % 3) * 0.30,
-                                yaw: (placements.length * 1.618) % (Math.PI * 2)
-                            });
-                        }
-                        d += spacing;
-                    }
-                    carry = d - segLen;
-                }
-            };
-            sampleChainEvenly(northEastBorder, 4.4);
-            sampleChainEvenly(southWestBorder, 4.4);
-
-            // Balanced Park Trees & Walkway Benches framing all 4 green parks cleanly
+            // Perimeter border trees removed to showcase the high-end masonry compound wall cleanly.
+            // Keep lush 3D trees & alcove benches strictly inside all 4 parks!
             const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
             const parks = [
                 {
                     name: 'Park-1',
-                    trees: [[79.6, 11.2], [89.0, 8.2], [89.0, 1.4], [79.8, 3.2]],
-                    benches: [[80.6, 6.8, -0.45], [87.8, 4.0, -0.45], [84.4, 9.6, 2.69]]
+                    trees: [[79.8, 10.6], [87.6, 7.2], [87.2, 1.8], [80.2, 3.6]],
+                    benches: [[80.8, 6.4, -0.45], [87.0, 3.8, -0.45], [84.2, 8.9, 2.69]]
                 },
                 {
                     name: 'Park-2',
-                    trees: [[-58.8, 25.0], [-47.0, 24.6], [-58.0, 32.0], [-47.0, 44.0], [-51.0, 43.2]],
-                    benches: [[-56.8, 30.8, 0.70], [-50.0, 32.8, -2.35], [-48.6, 39.2, -2.35]]
+                    trees: [[-57.6, 25.0], [-47.2, 24.4], [-55.4, 33.4], [-47.0, 43.2], [-49.6, 42.6]],
+                    benches: [[-55.4, 30.8, 0.70], [-49.4, 32.8, -2.35], [-47.8, 40.2, -2.35]]
                 },
                 {
                     name: 'Park-3',
-                    trees: [[-75.2, -31.2], [-64.0, -31.5], [-73.5, -21.0], [-72.2, -13.5], [-68.8, -1.5], [-64.2, 11.5]],
-                    benches: [[-63.45, -21.0, Math.PI / 2], [-63.45, -11.8, Math.PI / 2], [-63.45, -2.5, Math.PI / 2], [-63.45, 6.2, Math.PI / 2]]
+                    trees: [[-72.8, -31.4], [-63.4, -31.8], [-71.0, -21.8], [-69.0, -13.8], [-66.8, 0.5], [-62.2, 9.8]],
+                    benches: [[-62.6, -21.2, Math.PI / 2], [-62.6, -13.2, Math.PI / 2], [-62.6, -6.5, Math.PI / 2], [-62.6, 0.5, Math.PI / 2]]
                 },
                 {
                     name: 'Park-4',
-                    trees: [[-90.0, -56.5], [-85.5, -56.8], [-80.5, -56.8], [-85.0, -45.0]],
+                    trees: [[-88.8, -55.8], [-85.2, -56.2], [-80.5, -56.2], [-83.8, -45.8]],
                     benches: [[-77.8, -51.6, -Math.PI / 2], [-77.8, -46.8, -Math.PI / 2]]
                 }
             ];

@@ -24,7 +24,7 @@ if(!html.includes('staff-session.js')) throw new Error('App script entry changed
 html=html.replace('Username / Login ID','Staff email').replace('Login as Staff','Sign in').replace(/Staff Username|Director Login ID/g,'Staff email').replace(/Enter staff username|Enter Director ID \(Aspirealty Avatar\)/g,'Staff email address');
 const lazyScripts=[];
 html=html.replace(/<script src="([^"]+)"><\/script>/g,(tag,src)=>{
- if(/^(three\.min|OrbitControls|GLTFLoader|avatar3_texture_data|avatar3_3d_ground_data|avatar3_compound_walls_data|avatar3_satellite_texture|avatar3_satellite_wide_texture|downloaded_house_data|downloaded_house_far_data|downloaded_streetlight_data|downloaded_trees_data|downloaded_bench_data|downloaded_roads_data|avatar3_live_view)\.js/.test(src)) {lazyScripts.push(src);return '';}
+ if(/^(three\.min|OrbitControls|GLTFLoader|avatar3_texture_data|avatar3_3d_ground_data|avatar3_compound_walls_data|avatar3_perimeter_wall_data|avatar3_satellite_texture|avatar3_satellite_wide_texture|downloaded_house_data|downloaded_house_far_data|downloaded_streetlight_data|downloaded_trees_data|downloaded_bench_data|downloaded_roads_data|avatar3_live_view)\.js/.test(src)) {lazyScripts.push(src);return '';}
  return tag;
 });
 html=html.replace(/<script>\s*if \(typeof THREE[\s\S]*?<\/script>/,'');
