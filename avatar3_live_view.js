@@ -22,6 +22,24 @@
     let fullHouseRequested = false;
     const houseLods = new Map();
     let downloadedHouseSize = null;
+    const isLowPowerDevice = (typeof navigator !== 'undefined' && (
+        /Mobi|Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent || '') ||
+        (navigator.maxTouchPoints > 1 && window.innerWidth <= 1180)
+    )) || window.innerWidth <= 900;
+    const downloadedHousePlacements = new Map();
+    let houseInstancedGroup = null;
+    let houseMedBatches = [];
+    let houseFarBatches = [];
+    let lastHouseLodUpdate = -Infinity;
+    const lastHouseLodCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const _labelWorld = new THREE.Vector3();
+    const _labelView = new THREE.Vector3();
+    const _tmpPlacementMat = new THREE.Matrix4();
+    const _tmpBatchMat = new THREE.Matrix4();
+    const _tmpQuat = new THREE.Quaternion();
+    const _tmpPos = new THREE.Vector3();
+    const _tmpScale = new THREE.Vector3();
+    const _yAxis = new THREE.Vector3(0, 1, 0);
     let streetLightGroup = null;
     let streetLightBatches = [];
     let streetLightPlacements = [];
@@ -271,10 +289,10 @@
 
     function scalePlotLabel(label) {
         if (!camera || !renderer) return;
-        const world = new THREE.Vector3();
-        label.getWorldPosition(world);
+        label.getWorldPosition(_labelWorld);
         // Compact at overview distance; enlarge smoothly for close inspection.
-        const depth = Math.max(.1, -world.clone().applyMatrix4(camera.matrixWorldInverse).z);
+        _labelView.copy(_labelWorld).applyMatrix4(camera.matrixWorldInverse);
+        const depth = Math.max(.1, -_labelView.z);
         const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
             / Math.max(renderer.domElement.clientHeight, 1);
         const projectedWidth = 2.4 * calibration.scale / worldPerPixel;
@@ -311,11 +329,15 @@
         camera = new THREE.PerspectiveCamera(45, aspect, 0.8, 4000);
         camera.position.set(calibration.east+110*Math.max(1, calibration.scale), 95*Math.max(1, calibration.scale), -calibration.north+110*Math.max(1, calibration.scale));
 
-        // 3. Renderer with alpha transparency support
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-        renderer.setClearColor(0x000000, 0);
+        // 3. Renderer (opaque clear avoids full-screen alpha compositing on mobile/tablet)
+        renderer = new THREE.WebGLRenderer({
+            antialias: !isLowPowerDevice,
+            alpha: false,
+            powerPreference: 'high-performance'
+        });
+        renderer.setClearColor(0xb8d5ed, 1);
         renderer.setSize(w, h);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isLowPowerDevice ? 1.0 : 1.25));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.shadowMap.autoUpdate = false;
@@ -395,8 +417,9 @@
         lights.sun = new THREE.DirectionalLight(0xffffff, 0.72);
         lights.sun.position.set(120, 220, 100);
         lights.sun.castShadow = true;
-        lights.sun.shadow.mapSize.width = 2048;
-        lights.sun.shadow.mapSize.height = 2048;
+        const shadowSize = isLowPowerDevice ? 1024 : 2048;
+        lights.sun.shadow.mapSize.width = shadowSize;
+        lights.sun.shadow.mapSize.height = shadowSize;
         lights.sun.shadow.camera.near = 10;
         lights.sun.shadow.camera.far = 700;
         const d = 320;
@@ -1232,16 +1255,54 @@
         return 0;
     }
 
+    function polishHouseTemplate(template, isFar = false, applyVertexOffsets = false) {
+        if (!template) return;
+        template.traverse(object => {
+            if (!object.isMesh) return;
+            const mat = object.material;
+            if (!mat) return;
+            const matName = String(mat.name || '');
+            const isWater = matName.includes('06_-_Default');
+            const isPoolLiner = matName.includes('Solid_Glass');
+            const isLawnPatch = matName.includes('11_-_Default');
+            const isGlass = /glass/i.test(matName) && !isPoolLiner;
+
+            if (applyVertexOffsets && (isWater || isPoolLiner || isLawnPatch)) {
+                const dy = isWater ? 0.11 : 0.025;
+                object.position.y += dy;
+            }
+
+            mat.fog = false;
+            mat.flatShading = Boolean(isFar);
+            if (isWater) {
+                mat.color.setRGB(0.10, 0.62, 0.78);
+                mat.roughness = 0.18;
+                mat.metalness = 0.05;
+                mat.transparent = true;
+                mat.opacity = 0.94;
+                mat.depthWrite = true;
+                mat.side = THREE.DoubleSide;
+                mat.polygonOffset = true;
+                mat.polygonOffsetFactor = -2;
+                mat.polygonOffsetUnits = -4;
+            } else if (isPoolLiner || isLawnPatch) {
+                mat.side = isPoolLiner ? THREE.DoubleSide : THREE.FrontSide;
+                mat.polygonOffset = true;
+                mat.polygonOffsetFactor = -1;
+                mat.polygonOffsetUnits = -2;
+            } else if (isGlass) {
+                mat.side = THREE.DoubleSide;
+            } else {
+                mat.side = THREE.FrontSide;
+            }
+            mat.needsUpdate = true;
+        });
+    }
+
     function createPlotArchitectureMesh(plotNo, detail, status, colorHex, pWidth, pDepth, styleKey, plotGroup) {
         const style = styleKey || customPlotStyles[plotNo] || globalDefaultStyle || 'villa';
         if (style === 'downloaded' && downloadedHouseTemplate) {
             const wrapper = new THREE.Group();
-            const house = new THREE.LOD();
-            house.autoUpdate = false;
-            if (downloadedHouseFullTemplate) house.addLevel(downloadedHouseFullTemplate.clone(true), 0);
-            house.addLevel(downloadedHouseTemplate.clone(true), downloadedHouseFullTemplate ? 160 : 0);
-            if (downloadedHouseFarTemplate) house.addLevel(downloadedHouseFarTemplate.clone(true), 600);
-            houseLods.set(String(plotNo), house);
             const yaw = roadFacingYaw(plotGroup, detail);
             const boxW = pWidth * 0.95;
             const boxD = pDepth * 0.95;
@@ -1256,19 +1317,19 @@
             const scaleX = Math.min(sx, minScale * 1.32);
             const scaleZ = Math.min(sz, minScale * 1.32);
             const houseScaleY = (scaleX + scaleZ) * 0.62;
-            house.scale.set(scaleX, houseScaleY, scaleZ);
-            house.rotation.y = yaw;
-            house.traverse(object => {
-                if (!object.isMesh) return;
-                object.material = object.material.clone();
-                // Only far LOD uses planar faces; optimized & full luxury villas keep crisp smooth shading.
-                object.material.flatShading = object.userData.farHouse === true;
-                object.material.fog = false;
-                object.castShadow = true;
-                object.receiveShadow = true;
-                object.userData.sharedHouseGeometry = true;
+            const baseY = 0.06;
+
+            // Register transform for GPU InstancedMesh batches (~48 draw calls for all 206 houses).
+            _tmpPos.set(plotGroup.position.x, plotGroup.position.y + baseY, plotGroup.position.z);
+            _tmpQuat.setFromAxisAngle(_yAxis, yaw);
+            _tmpScale.set(scaleX, houseScaleY, scaleZ);
+            const worldMat = new THREE.Matrix4().compose(_tmpPos, _tmpQuat, _tmpScale);
+            downloadedHousePlacements.set(String(plotNo), {
+                plotNo: String(plotNo),
+                matrix: worldMat,
+                position: _tmpPos.clone()
             });
-            wrapper.add(house);
+
             const pickHeight = downloadedHouseSize.y * houseScaleY;
             const pickProxy = new THREE.Mesh(
                 new THREE.BoxGeometry(fitX, pickHeight, fitZ),
@@ -1277,10 +1338,10 @@
             pickProxy.rotation.y = yaw;
             pickProxy.position.y = pickHeight / 2;
             wrapper.add(pickProxy);
-            wrapper.position.y = .045;
+            wrapper.position.y = baseY;
             wrapper.userData = {plotNo, detail, status, baseColorHex:colorHex,
-                baseColor:new THREE.Color(colorHex), defaultY:.045, pWidth, pDepth,
-                pHeight:pickHeight + .045, parentGroup:plotGroup, styleKey:'downloaded'};
+                baseColor:new THREE.Color(colorHex), defaultY:baseY, pWidth, pDepth,
+                pHeight:pickHeight + baseY, parentGroup:plotGroup, styleKey:'downloaded'};
             return wrapper;
         }
         const colorThree = new THREE.Color(colorHex);
@@ -1619,13 +1680,15 @@
     function updateStreetLightDetail(force = false) {
         if (!streetLightGroup) return;
         const now = performance.now();
-        if (!force && now - lastStreetLightUpdate < 250) return;
+        const streetThrottle = isLowPowerDevice ? 500 : 350;
+        if (!force && now - lastStreetLightUpdate < streetThrottle) return;
         lastStreetLightUpdate = now;
         layoutWorldGroup.updateMatrixWorld(true);
         const ranked = streetLightPlacements.map(item => ({...item,
             distance:item.position.clone().applyMatrix4(layoutWorldGroup.matrixWorld).distanceTo(camera.position)}))
             .sort((a, b) => a.distance - b.distance);
-        const nearby = new Set(ranked.filter(item => item.distance < 90).slice(0, 8).map(item => item.plotNo));
+        const nearCap = isLowPowerDevice ? 3 : 6;
+        const nearby = new Set(ranked.filter(item => item.distance < 90).slice(0, nearCap).map(item => item.plotNo));
         streetLightBatches.forEach(batch => {
             let count = 0;
             streetLightPlacements.forEach(item => {
@@ -2142,26 +2205,93 @@
     }
 
     const houseWorldPosition = new THREE.Vector3();
-    function updateHouseDetailLevels() {
-        if (!camera || !scene || !houseLods.size) return;
-        scene.updateMatrixWorld();
+    function buildHouseInstancedBatches() {
+        if (!layoutWorldGroup || !downloadedHouseTemplate) return;
+        if (houseInstancedGroup) {
+            layoutWorldGroup.remove(houseInstancedGroup);
+            houseInstancedGroup.traverse(obj => { if (obj.isInstancedMesh) obj.dispose && obj.dispose(); });
+        }
+        houseInstancedGroup = new THREE.Group();
+        houseInstancedGroup.name = 'InstancedLuxuryHouses';
+        houseInstancedGroup.visible = !isLayoutOnly;
+        layoutWorldGroup.add(houseInstancedGroup);
+        houseMedBatches = [];
+        houseFarBatches = [];
+
+        const maxInstances = Math.max(downloadedHousePlacements.size, Object.keys(plotMeshes).length, 1);
+        const createBatches = (template, targetArray, label, castShadow) => {
+            if (!template) return;
+            template.updateMatrixWorld(true);
+            template.traverse(object => {
+                if (!object.isMesh) return;
+                const mat = object.material;
+                const mesh = new THREE.InstancedMesh(object.geometry, mat, maxInstances);
+                mesh.name = `${label}-${object.name}`;
+                mesh.castShadow = castShadow;
+                mesh.receiveShadow = true;
+                mesh.frustumCulled = false;
+                mesh.renderOrder = String(mat.name || '').includes('06_-_Default') ? 22 : 20;
+                mesh.count = 0;
+                houseInstancedGroup.add(mesh);
+                targetArray.push({ mesh, source: object.matrixWorld.clone() });
+            });
+        };
+
+        createBatches(downloadedHouseTemplate, houseMedBatches, 'HouseMed', true);
+        if (downloadedHouseFarTemplate) {
+            createBatches(downloadedHouseFarTemplate, houseFarBatches, 'HouseFar', false);
+        }
+        updateHouseDetailLevels(true);
+        if (renderer) renderer.shadowMap.needsUpdate = true;
+    }
+
+    function updateHouseDetailLevels(force = false) {
+        if (!camera || !scene || !houseInstancedGroup || !downloadedHousePlacements.size) return;
+        const now = performance.now();
+        if (!force && now - lastHouseLodUpdate < 220 && camera.position.distanceTo(lastHouseLodCamPos) < 2.5) return;
+        lastHouseLodUpdate = now;
+        lastHouseLodCamPos.copy(camera.position);
+
         const nearby = [];
-        houseLods.forEach((lod, plotNo) => {
+        downloadedHousePlacements.forEach((item, plotNo) => {
             if (!plotGroups[plotNo]?.visible) return;
-            lod.getWorldPosition(houseWorldPosition);
-            nearby.push({lod, distance:camera.position.distanceTo(houseWorldPosition), plotNo});
+            houseWorldPosition.copy(item.position).applyMatrix4(layoutWorldGroup.matrixWorld);
+            nearby.push({ item, distance: camera.position.distanceTo(houseWorldPosition) });
         });
-        nearby.sort((a,b) => a.distance-b.distance);
-        if (nearby[0]?.distance < 85 && !downloadedHouseFullTemplate) loadFullHouseOnDemand();
-        let fullCount = 0, mediumCount = 0;
-        nearby.forEach(({lod,distance,plotNo}) => {
-            let level = lod.levels.length-1;
-            if (downloadedHouseFullTemplate && distance < 85 && fullCount < 2) {
-                level = 0; fullCount++;
-            } else if (distance < 420 && mediumCount < 48) {
-                level = downloadedHouseFullTemplate ? 1 : 0; mediumCount++;
+        nearby.sort((a, b) => a.distance - b.distance);
+
+        const hasFar = houseFarBatches.length > 0;
+        const medCap = isLowPowerDevice ? 14 : 36;
+        const medSet = new Set();
+        const farSet = new Set();
+        nearby.forEach(({ item, distance }) => {
+            if (!hasFar || (distance < 360 && medSet.size < medCap)) {
+                medSet.add(item.plotNo);
+            } else {
+                farSet.add(item.plotNo);
             }
-            lod.levels.forEach((entry,index) => entry.object.visible = index === level);
+        });
+
+        houseMedBatches.forEach(batch => {
+            let count = 0;
+            downloadedHousePlacements.forEach(item => {
+                if (!medSet.has(item.plotNo)) return;
+                _tmpBatchMat.multiplyMatrices(item.matrix, batch.source);
+                batch.mesh.setMatrixAt(count++, _tmpBatchMat);
+            });
+            batch.mesh.count = count;
+            batch.mesh.instanceMatrix.needsUpdate = true;
+        });
+
+        houseFarBatches.forEach(batch => {
+            let count = 0;
+            downloadedHousePlacements.forEach(item => {
+                if (!farSet.has(item.plotNo)) return;
+                _tmpBatchMat.multiplyMatrices(item.matrix, batch.source);
+                batch.mesh.setMatrixAt(count++, _tmpBatchMat);
+            });
+            batch.mesh.count = count;
+            batch.mesh.instanceMatrix.needsUpdate = true;
         });
     }
 
@@ -2341,6 +2471,7 @@
                 }});
             }
         });
+        updateHouseDetailLevels(true);
     }
 
     /**
@@ -2524,6 +2655,7 @@
             model.position.set(-center.x, -bounds.min.y, -center.z);
             downloadedHouseTemplate = new THREE.Group();
             downloadedHouseTemplate.add(model);
+            polishHouseTemplate(downloadedHouseTemplate, false, false);
             if (far) {
                 const farBounds = new THREE.Box3().setFromObject(far);
                 const farCenter = farBounds.getCenter(new THREE.Vector3());
@@ -2531,6 +2663,7 @@
                 far.traverse(object => { if (object.isMesh) { object.userData.distantHouse = true; object.userData.farHouse = true; } });
                 downloadedHouseFarTemplate = new THREE.Group();
                 downloadedHouseFarTemplate.add(far);
+                polishHouseTemplate(downloadedHouseFarTemplate, true, false);
             }
             if (full) {
                 const fullBounds = new THREE.Box3().setFromObject(full);
@@ -2539,12 +2672,14 @@
                 full.position.set(-fullCenter.x, -fullBounds.min.y, -fullCenter.z);
                 downloadedHouseFullTemplate = new THREE.Group();
                 downloadedHouseFullTemplate.add(full);
+                polishHouseTemplate(downloadedHouseFullTemplate, false, true);
             }
             globalDefaultStyle = 'downloaded';
             Object.keys(plotMeshes).forEach(plotNo => {
                 customPlotStyles[plotNo] = 'downloaded';
                 rebuildPlotModel(plotNo, 'downloaded', false, false);
             });
+            buildHouseInstancedBatches();
             try { localStorage.setItem('avatar3_house_styles_v1', JSON.stringify(customPlotStyles)); } catch (_) {}
             if (selectedPlotNo) {
                 const data = plotMeshes[selectedPlotNo].userData;
@@ -2812,6 +2947,10 @@
         customPlotStyles[plotNo] = styleKey;
         if (persist) { try { localStorage.setItem('avatar3_house_styles_v1', JSON.stringify(customPlotStyles)); } catch (_) {} }
         houseLods.delete(String(plotNo));
+        if (styleKey !== 'downloaded') {
+            downloadedHousePlacements.delete(String(plotNo));
+            updateHouseDetailLevels(true);
+        }
         if (renderer) renderer.shadowMap.needsUpdate = true;
         const u = oldMesh.userData;
 
@@ -2838,6 +2977,9 @@
         // Update plot label height
         if (plotButtons[plotNo]) {
             plotButtons[plotNo].position.y = newMesh.userData.pHeight + 0.8;
+        }
+        if (styleKey === 'downloaded' && houseInstancedGroup && animate) {
+            updateHouseDetailLevels(true);
         }
 
         // Quick pop-in animation
@@ -2890,6 +3032,7 @@
         document.getElementById('threeSoloLayoutBtn')?.addEventListener('click', event => {
             isLayoutOnly = !isLayoutOnly;
             Object.values(plotGroups).forEach(group => group.visible = !isLayoutOnly);
+            if (houseInstancedGroup) houseInstancedGroup.visible = !isLayoutOnly;
             if (!isLayoutOnly) filterPlots(activeFilterStatus);
             event.currentTarget.classList.toggle('active', isLayoutOnly);
         });
