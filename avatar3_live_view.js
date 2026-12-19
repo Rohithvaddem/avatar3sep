@@ -245,27 +245,42 @@
     }
 
     /**
-     * Create compact plot number labels
+     * Create sleek, minimal architectural plot number micro-pills (dot + number)
      */
     function createPlotNumberSprite(plotNo, hexColor) {
         const canvas = document.createElement('canvas');
         canvas.width = 128;
-        canvas.height = 80;
+        canvas.height = 56;
         const ctx = canvas.getContext('2d');
 
-        // Light marker with dark type and a subtle status rim.
+        // Sleek frosted dark pill with hairline rim and status dot
         ctx.beginPath();
-        ctx.roundRect(6, 6, 116, 68, 12);
-        ctx.fillStyle = hexColor || '#1E8A4C';
+        ctx.roundRect(6, 8, 116, 40, 20);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
         ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
         ctx.stroke();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '600 60px Arial, sans-serif';
-        ctx.textAlign = 'center';
+
+        const text = String(plotNo);
+        ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(plotNo), 64, 41);
+        const dotR = 7.5;
+        const gap = 9;
+        const tw = ctx.measureText(text).width;
+        const startX = (128 - (dotR * 2 + gap + tw)) / 2;
+
+        // Status dot
+        ctx.beginPath();
+        ctx.arc(startX + dotR, 28, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = hexColor || '#22c55e';
+        ctx.fill();
+
+        // Minimal crisp plot numeral
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'left';
+        ctx.fillText(text, startX + dotR * 2 + gap, 29);
+
         const texture = new THREE.CanvasTexture(canvas);
         texture.minFilter = THREE.LinearFilter;
         texture.magFilter = THREE.LinearFilter;
@@ -281,7 +296,7 @@
             depthWrite: false
         });
         const sprite = new THREE.Sprite(material);
-        sprite.scale.set(2, 2, 1);
+        sprite.scale.set(1.5, 0.66, 1);
         sprite.renderOrder = 999;
         sprite.userData = { plotNo };
         return sprite;
@@ -290,17 +305,17 @@
     function scalePlotLabel(label) {
         if (!camera || !renderer) return;
         label.getWorldPosition(_labelWorld);
-        // Compact at overview distance; enlarge smoothly for close inspection.
+        // Ultra-minimal at overview; clean subtle pin at close-up so houses & pools breathe.
         _labelView.copy(_labelWorld).applyMatrix4(camera.matrixWorldInverse);
         const depth = Math.max(.1, -_labelView.z);
         const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
             / Math.max(renderer.domElement.clientHeight, 1);
-        const projectedWidth = 2.4 * calibration.scale / worldPerPixel;
+        const projectedWidth = 1.9 * calibration.scale / worldPerPixel;
         const selected = selectedPlotNo!=null && String(selectedPlotNo) === String(label.userData.plotNo);
-        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 22 : 13.5, selected ? 42 : 36);
+        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 20 : 12, selected ? 44 : 34);
         const size = pixels * worldPerPixel;
-        label.scale.set(size / Math.max(calibration.scale * calibration.width, .01),
-            size * .625 / Math.max(calibration.scale, .01), 1);
+        label.scale.set(size * 1.15 / Math.max(calibration.scale * calibration.width, .01),
+            size * 0.50 / Math.max(calibration.scale, .01), 1);
     }
     function updatePlotLabels() {
         Object.values(plotButtons).forEach(label => {
@@ -379,6 +394,7 @@
         if (singleCarMesh) singleCarMesh.traverse(object => { object.castShadow = false; });
         setupStreetLights();
         setupDownloadedRoads();
+        setupPlotCompoundWalls();
         setupParkLawns();
         setupDownloadedLandscaping();
         setupEntranceArch();
@@ -622,13 +638,120 @@
         shadowSurface.name = 'LayoutShadowSurface';
         layoutWorldGroup.add(shadowSurface);
 
-        // Load transparent layout cutout
+        // Load 3D-only clean green plot base (no blue tint or numbers below houses);
+        // falls back cleanly if bundle isn't present. Schematic & Satellite stay untouched.
         const layoutB64 = (typeof AVATAR3_LAYOUT_TEXTURE_B64 !== 'undefined') ? AVATAR3_LAYOUT_TEXTURE_B64 : null;
-        loadTextureSafe(window.AVATAR3_LAYOUT_SVG_DATA || layoutB64, 'avatar3_satellite_overlay-park1.svg', (tex) => {
+        loadTextureSafe(window.AVATAR3_3D_GROUND_B64 || window.AVATAR3_LAYOUT_SVG_DATA || layoutB64, 'avatar3_satellite_overlay-park1.svg', (tex) => {
             groundMesh.material.map = removeExteriorWhite(tex);
             groundMesh.material.needsUpdate = true;
         });
 
+    }
+
+    /**
+     * Build GPU-instanced architectural compound walls on EVERY plot dividing line.
+     * Coordinates are extracted pixel-exact from the layout image (avatar3_compound_walls_data.js).
+     * Uses only 4 InstancedMesh draw calls for all 180 wall runs + corner pillars.
+     */
+    function setupPlotCompoundWalls() {
+        const segs = window.AVATAR3_COMPOUND_WALLS;
+        if (!layoutWorldGroup || !Array.isArray(segs) || !segs.length) return;
+        const old = layoutWorldGroup.getObjectByName('PlotCompoundWalls');
+        if (old) layoutWorldGroup.remove(old);
+
+        const wallGroup = new THREE.Group();
+        wallGroup.name = 'PlotCompoundWalls';
+        layoutWorldGroup.add(wallGroup);
+
+        const wallH = 0.56;
+        const wallThick = 0.14;
+        const capH = 0.08;
+        const capThick = 0.21;
+        const pillarW = 0.25;
+        const pillarH = 0.68;
+        const pillarCapW = 0.30;
+
+        const plasterMat = new THREE.MeshStandardMaterial({
+            color: 0xe8e2d5, roughness: 0.78, metalness: 0.02, fog: false
+        });
+        const copingMat = new THREE.MeshStandardMaterial({
+            color: 0x475569, roughness: 0.60, metalness: 0.08, fog: false
+        });
+
+        const wallGeo = new THREE.BoxGeometry(1, wallH, wallThick);
+        const capGeo = new THREE.BoxGeometry(1, capH, capThick);
+        const wallInst = new THREE.InstancedMesh(wallGeo, plasterMat, segs.length);
+        const capInst = new THREE.InstancedMesh(capGeo, copingMat, segs.length);
+        wallInst.name = 'CompoundWallBodies';
+        capInst.name = 'CompoundWallCaps';
+        wallInst.receiveShadow = true;
+        wallInst.castShadow = false;
+        capInst.receiveShadow = true;
+        capInst.castShadow = false;
+
+        // Deduplicate pillar endpoints spatially (tolerance ~0.45m) so T/X junctions share a crisp pier
+        const pillarMap = new Map();
+        const registerPillar = (px, pz) => {
+            const key = `${Math.round(px * 2)}:${Math.round(pz * 2)}`;
+            if (!pillarMap.has(key)) pillarMap.set(key, [px, pz]);
+        };
+
+        const dummyMat = new THREE.Matrix4();
+        const q = new THREE.Quaternion();
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+
+        segs.forEach(([x0, z0, x1, z1], idx) => {
+            const dx = x1 - x0;
+            const dz = z1 - z0;
+            const len = Math.hypot(dx, dz);
+            const yaw = Math.atan2(-dz, dx);
+            const mx = (x0 + x1) / 2;
+            const mz = (z0 + z1) / 2;
+
+            q.setFromAxisAngle(_yAxis, yaw);
+            pos.set(mx, 0.03 + wallH / 2, mz);
+            scl.set(len, 1, 1);
+            dummyMat.compose(pos, q, scl);
+            wallInst.setMatrixAt(idx, dummyMat);
+
+            pos.set(mx, 0.03 + wallH + capH / 2, mz);
+            scl.set(len + 0.04, 1, 1);
+            dummyMat.compose(pos, q, scl);
+            capInst.setMatrixAt(idx, dummyMat);
+
+            registerPillar(x0, z0);
+            registerPillar(x1, z1);
+        });
+        wallInst.instanceMatrix.needsUpdate = true;
+        capInst.instanceMatrix.needsUpdate = true;
+        wallGroup.add(wallInst, capInst);
+
+        const pillars = Array.from(pillarMap.values());
+        if (pillars.length) {
+            const pGeo = new THREE.BoxGeometry(pillarW, pillarH, pillarW);
+            const pcGeo = new THREE.BoxGeometry(pillarCapW, 0.07, pillarCapW);
+            const pInst = new THREE.InstancedMesh(pGeo, plasterMat, pillars.length);
+            const pcInst = new THREE.InstancedMesh(pcGeo, copingMat, pillars.length);
+            pInst.name = 'CompoundWallPillars';
+            pcInst.name = 'CompoundWallPillarCaps';
+            pInst.receiveShadow = true;
+            pcInst.receiveShadow = true;
+            q.identity();
+            scl.set(1, 1, 1);
+            pillars.forEach(([px, pz], i) => {
+                pos.set(px, 0.03 + pillarH / 2, pz);
+                dummyMat.compose(pos, q, scl);
+                pInst.setMatrixAt(i, dummyMat);
+
+                pos.set(px, 0.03 + pillarH + 0.035, pz);
+                dummyMat.compose(pos, q, scl);
+                pcInst.setMatrixAt(i, dummyMat);
+            });
+            pInst.instanceMatrix.needsUpdate = true;
+            pcInst.instanceMatrix.needsUpdate = true;
+            wallGroup.add(pInst, pcInst);
+        }
     }
 
     /**
