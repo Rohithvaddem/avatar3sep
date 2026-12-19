@@ -682,20 +682,133 @@
         }, error => console.error('Cut-to-cut roads could not load:', error));
     }
 
+    function createParkTextures() {
+        // 1. Warm interlocking ashlar stone paver texture
+        const paverCvs = document.createElement('canvas');
+        paverCvs.width = 512; paverCvs.height = 512;
+        const pctx = paverCvs.getContext('2d');
+        pctx.fillStyle = '#9a9387';
+        pctx.fillRect(0, 0, 512, 512);
+        const tones = ['#dfd7c8', '#d5cbb9', '#e5decb', '#cfc4b2', '#d8cfbe'];
+        const rows = 8, rh = 512 / rows;
+        for (let r = 0; r < rows; r++) {
+            const cols = 4, cw = 512 / cols;
+            const offset = (r % 2) * (cw / 2);
+            for (let c = -1; c <= cols; c++) {
+                const x = c * cw + offset;
+                const y = r * rh;
+                pctx.fillStyle = tones[(r * 5 + c + 8) % tones.length];
+                pctx.fillRect(x + 3, y + 3, cw - 6, rh - 6);
+                pctx.fillStyle = 'rgba(255,255,255,0.18)';
+                pctx.fillRect(x + 3, y + 3, cw - 6, 3);
+                pctx.fillStyle = 'rgba(80,68,52,0.12)';
+                pctx.fillRect(x + 3, y + rh - 6, cw - 6, 3);
+            }
+        }
+        const paverTex = new THREE.CanvasTexture(paverCvs);
+        paverTex.wrapS = THREE.RepeatWrapping;
+        paverTex.wrapT = THREE.RepeatWrapping;
+        paverTex.repeat.set(2, 2);
+        if (THREE.sRGBEncoding) paverTex.encoding = THREE.sRGBEncoding;
+
+        // 2. EPDM speckled playground safety rubber texture
+        const epdmCvs = document.createElement('canvas');
+        epdmCvs.width = 256; epdmCvs.height = 256;
+        const ectx = epdmCvs.getContext('2d');
+        ectx.fillStyle = '#c8734d';
+        ectx.fillRect(0, 0, 256, 256);
+        const flecks = ['#a85536', '#e09a72', '#f1d3b5', '#8c3f28', '#d97706'];
+        for (let i = 0; i < 900; i++) {
+            const fx = (i * 73 + (i % 7) * 19) % 256;
+            const fy = (i * 137 + (i % 11) * 13) % 256;
+            ectx.fillStyle = flecks[i % flecks.length];
+            ectx.fillRect(fx, fy, (i % 3 === 0) ? 3 : 2, (i % 2 === 0) ? 3 : 2);
+        }
+        const epdmTex = new THREE.CanvasTexture(epdmCvs);
+        epdmTex.wrapS = THREE.RepeatWrapping;
+        epdmTex.wrapT = THREE.RepeatWrapping;
+        epdmTex.repeat.set(2, 2);
+        if (THREE.sRGBEncoding) epdmTex.encoding = THREE.sRGBEncoding;
+
+        // 3. Natural rippled turquoise pond water texture
+        const pondCvs = document.createElement('canvas');
+        pondCvs.width = 256; pondCvs.height = 256;
+        const wctx = pondCvs.getContext('2d');
+        const pg = wctx.createRadialGradient(128, 128, 16, 128, 128, 128);
+        pg.addColorStop(0.0, '#0369a1');
+        pg.addColorStop(0.45, '#0284c7');
+        pg.addColorStop(0.78, '#0ea5e9');
+        pg.addColorStop(0.95, '#38bdf8');
+        pg.addColorStop(1.0, '#0f766e');
+        wctx.fillStyle = pg;
+        wctx.fillRect(0, 0, 256, 256);
+        wctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        wctx.lineWidth = 2;
+        [34, 62, 90, 110].forEach((rad, idx) => {
+            wctx.beginPath();
+            wctx.arc(128 + (idx % 2 ? 3 : -3), 128 + (idx % 2 ? -2 : 2), rad, 0.2 + idx, 2.4 + idx);
+            wctx.stroke();
+        });
+        const pondTex = new THREE.CanvasTexture(pondCvs);
+        if (THREE.sRGBEncoding) pondTex.encoding = THREE.sRGBEncoding;
+
+        // 4. Terracotta shingle roof texture for gazebos & play canopies
+        const roofCvs = document.createElement('canvas');
+        roofCvs.width = 256; roofCvs.height = 256;
+        const rctx = roofCvs.getContext('2d');
+        rctx.fillStyle = '#9a3412';
+        rctx.fillRect(0, 0, 256, 256);
+        for (let y = 0; y < 256; y += 24) {
+            rctx.fillStyle = (y / 24) % 2 === 0 ? '#b4451f' : '#a13815';
+            rctx.fillRect(0, y, 256, 20);
+            rctx.fillStyle = 'rgba(55,18,6,0.38)';
+            rctx.fillRect(0, y + 20, 256, 4);
+            for (let x = ((y / 24) % 2) * 16; x < 256; x += 32) {
+                rctx.fillStyle = 'rgba(55,18,6,0.25)';
+                rctx.fillRect(x, y, 2, 20);
+            }
+        }
+        const roofTex = new THREE.CanvasTexture(roofCvs);
+        roofTex.wrapS = THREE.RepeatWrapping;
+        roofTex.wrapT = THREE.RepeatWrapping;
+        roofTex.repeat.set(3, 2);
+        if (THREE.sRGBEncoding) roofTex.encoding = THREE.sRGBEncoding;
+
+        return { paverTex, epdmTex, pondTex, roofTex };
+    }
+
+    let _cachedParkTextures = null;
+    function getParkTextures() {
+        if (!_cachedParkTextures) _cachedParkTextures = createParkTextures();
+        return _cachedParkTextures;
+    }
+
     function setupParkLawns() {
         const lawnGroup = new THREE.Group();
         lawnGroup.name = 'ParkGreenLawns';
         layoutWorldGroup.add(lawnGroup);
 
-        // Clean park lawns are baked pixel-exact cut-to-cut into the layout ground texture;
-        // add crisp stone walkways, circular gazebo patios, Park-2 pond, and rubber playground mats on top.
-        const stoneMat = new THREE.MeshLambertMaterial({ color: 0xd6cfc2, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
-        const playMat = new THREE.MeshLambertMaterial({ color: 0xc26d47, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
-        const pondRimMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
-        const pondWaterMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+        const { paverTex, epdmTex, pondTex } = getParkTextures();
+        const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+        paverTex.anisotropy = maxAniso;
+        epdmTex.anisotropy = maxAniso;
 
-        function addFlatDisc(mat, x, z, radius, y = 0.028) {
-            const m = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), mat);
+        const kerbMat = new THREE.MeshLambertMaterial({ color: 0x6b7280, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+        const stoneMat = new THREE.MeshLambertMaterial({ map: paverTex, color: 0xf8f4ec, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+        const playKerbMat = new THREE.MeshLambertMaterial({ color: 0x475569, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+        const playMat = new THREE.MeshLambertMaterial({ map: epdmTex, color: 0xffffff, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+        const sandboxDeckMat = new THREE.MeshLambertMaterial({ color: 0x9c8266, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+        const pondRimMat = new THREE.MeshLambertMaterial({ color: 0x7c8594, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+        const pondInnerRimMat = new THREE.MeshLambertMaterial({ color: 0xd6cfc2, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+        const pondWaterMat = new THREE.MeshStandardMaterial({
+            map: pondTex, color: 0xffffff, roughness: 0.16, metalness: 0.12,
+            fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10
+        });
+        const timberDeckMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.78, fog: false });
+        const deckRailMat = new THREE.MeshStandardMaterial({ color: 0x452b17, roughness: 0.7, fog: false });
+
+        function addFlatDisc(mat, x, z, radius, y = 0.028, segs = 28) {
+            const m = new THREE.Mesh(new THREE.CircleGeometry(radius, segs), mat);
             const propM = metricPropMatrix(new THREE.Vector3(x, y, z), 0, 1);
             m.matrixAutoUpdate = false;
             m.matrix.copy(propM.multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2)));
@@ -704,36 +817,279 @@
             lawnGroup.add(m);
         }
 
-        function addPathStrip(x0, z0, x1, z1, width = 1.1) {
-            const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
-            const geo = new THREE.PlaneGeometry(len, width);
-            const m = new THREE.Mesh(geo, stoneMat);
-            m.position.set((x0 + x1) / 2, 0.026, (z0 + z1) / 2);
-            m.rotation.set(-Math.PI / 2, 0, Math.atan2(-dz, dx), 'YXZ');
-            m.renderOrder = 13;
-            m.receiveShadow = true;
-            lawnGroup.add(m);
+        function addPaverPlaza(x, z, radius) {
+            addFlatDisc(kerbMat, x, z, radius + 0.18, 0.020);
+            const pMat = stoneMat.clone();
+            pMat.map = paverTex.clone();
+            pMat.map.needsUpdate = true;
+            pMat.map.repeat.set(Math.max(2, radius * 0.9), Math.max(2, radius * 0.9));
+            addFlatDisc(pMat, x, z, radius, 0.027);
         }
 
-        // Park-3 east stone promenade & rubber safety mats under playground stations
-        addPathStrip(-62.2, -31.5, -62.2, 12.5, 1.35);
-        addFlatDisc(playMat, -69.0, -25.8, 2.35);
-        addFlatDisc(playMat, -66.8, -16.2, 2.60);
-        addFlatDisc(playMat, -67.8, -7.8, 2.45);
-        addFlatDisc(playMat, -65.8, 2.0, 2.00);
+        function addSafetyPad(x, z, radius, mat = playMat) {
+            addFlatDisc(playKerbMat, x, z, radius + 0.16, 0.022);
+            addFlatDisc(mat, x, z, radius, 0.029);
+        }
 
-        // Park-2 circular patio plaza under gazebo, garden path & natural pond
-        addFlatDisc(stoneMat, -54.2, 29.8, 2.25);
-        addFlatDisc(playMat, -49.2, 26.8, 1.80);
-        addFlatDisc(pondRimMat, -53.2, 38.2, 3.00, 0.026);
-        addFlatDisc(pondWaterMat, -53.2, 38.2, 2.60, 0.030);
+        function addPathStrip(x0, z0, x1, z1, width = 1.25) {
+            const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+            const yaw = Math.atan2(-dz, dx);
+            const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
 
-        // Park-1 central gazebo patio & walkway
-        addFlatDisc(stoneMat, 84.2, 6.2, 2.25);
+            // Dark-slate kerb edge slightly wider & lower
+            const kerb = new THREE.Mesh(new THREE.PlaneGeometry(len + 0.24, width + 0.28), kerbMat);
+            kerb.position.set(mx, 0.021, mz);
+            kerb.rotation.set(-Math.PI / 2, 0, yaw, 'YXZ');
+            kerb.renderOrder = 12;
+            kerb.receiveShadow = true;
+            lawnGroup.add(kerb);
 
-        // Park-4 playground mats
-        addFlatDisc(playMat, -83.4, -52.5, 2.10);
-        addFlatDisc(playMat, -80.2, -44.8, 1.85);
+            // Textured stone paver surface scaled proportionally so pavers stay square
+            const pMat = stoneMat.clone();
+            pMat.map = paverTex.clone();
+            pMat.map.needsUpdate = true;
+            pMat.map.repeat.set(Math.max(1, len / 2.2), Math.max(1, width / 2.2));
+            const top = new THREE.Mesh(new THREE.PlaneGeometry(len, width), pMat);
+            top.position.set(mx, 0.026, mz);
+            top.rotation.set(-Math.PI / 2, 0, yaw, 'YXZ');
+            top.renderOrder = 13;
+            top.receiveShadow = true;
+            lawnGroup.add(top);
+        }
+
+        function addBenchAlcove(x, z, yaw, w = 2.45, d = 1.25) {
+            const k = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.22, d + 0.22), kerbMat);
+            k.position.set(x, 0.021, z);
+            k.rotation.set(-Math.PI / 2, 0, yaw, 'YXZ');
+            k.renderOrder = 12;
+            k.receiveShadow = true;
+            lawnGroup.add(k);
+            const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stoneMat);
+            p.position.set(x, 0.027, z);
+            p.rotation.set(-Math.PI / 2, 0, yaw, 'YXZ');
+            p.renderOrder = 13;
+            p.receiveShadow = true;
+            lawnGroup.add(p);
+        }
+
+        // ── Park-1: Flagship Entrance Welcome Garden (right beside the Entrance Arch) ──
+        const diagYaw = Math.atan2(24.71, 48.0);
+        addPaverPlaza(84.2, 6.2, 2.75);
+        addPathStrip(82.0, 2.0, 84.2, 6.2, 1.30);   // Entrance road walk to gazebo
+        addPathStrip(84.2, 6.2, 85.9, 9.8, 1.15);   // South garden spur
+        addPathStrip(79.3, 8.7, 84.2, 6.2, 1.15);   // West divider road walk to gazebo
+        addPathStrip(84.2, 6.2, 88.2, 4.1, 1.15);   // East seating walk
+        addBenchAlcove(80.6, 6.8, -0.45);
+        addBenchAlcove(87.8, 4.0, -0.45);
+        addBenchAlcove(84.4, 9.6, diagYaw);
+
+        // ── Park-2: Pond Garden & Gazebo ──
+        addPaverPlaza(-54.2, 29.8, 2.65);
+        addPathStrip(-56.2, 23.0, -54.2, 29.8, 1.25); // Entry from V1 cul-de-sac
+        addPathStrip(-54.2, 29.8, -49.2, 26.8, 1.10); // Spur to seesaw pad
+        addPathStrip(-54.2, 29.8, -51.6, 35.4, 1.25); // Walk to pond deck
+        addPathStrip(-51.6, 35.4, -48.6, 39.2, 1.05); // East bank stroll
+        addBenchAlcove(-56.8, 30.8, 0.70);
+        addBenchAlcove(-50.0, 32.8, -2.35);
+        addBenchAlcove(-48.6, 39.2, -2.35);
+        addSafetyPad(-49.2, 26.8, 2.05);
+        // Multi-ring pond basin + rippled water
+        addFlatDisc(pondRimMat, -53.2, 38.4, 3.28, 0.021, 32);
+        addFlatDisc(pondInnerRimMat, -53.2, 38.4, 2.94, 0.025, 32);
+        addFlatDisc(pondWaterMat, -53.2, 38.4, 2.70, 0.031, 32);
+        // Small wooden pond viewing deck aligned squarely with the walkway overlooking the water
+        const deckGrp = new THREE.Group();
+        deckGrp.position.set(-51.65, 0.10, 36.05);
+        deckGrp.rotation.y = -0.34;
+        const deckPlank = new THREE.Mesh(new THREE.BoxGeometry(2.60, 0.12, 1.55), timberDeckMat);
+        deckPlank.receiveShadow = true;
+        deckPlank.castShadow = true;
+        deckGrp.add(deckPlank);
+        [-1.12, -0.37, 0.37, 1.12].forEach(px => {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.08), deckRailMat);
+            post.position.set(px, 0.28, 0.64);
+            deckGrp.add(post);
+        });
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.06, 0.08), deckRailMat);
+        topRail.position.set(0, 0.55, 0.64);
+        deckGrp.add(topRail);
+        lawnGroup.add(deckGrp);
+
+        // ── Park-3: Main Family Playground ──
+        addPathStrip(-62.2, -31.0, -62.2, 11.4, 1.40); // Main stone promenade
+        // Connecting spur paths to every single play station
+        addPathStrip(-62.2, -25.8, -67.2, -25.8, 1.00);
+        addPathStrip(-62.2, -16.2, -64.8, -16.2, 1.00);
+        addPathStrip(-62.2, -7.2, -64.4, -7.2, 1.00);
+        addPathStrip(-67.6, -8.5, -70.4, -10.5, 0.85);
+        addPathStrip(-62.2, 2.0, -64.0, 2.0, 1.00);
+        // Clean paved bench alcoves flanking the promenade (never blocking walkers!)
+        [-21.0, -11.8, -2.5, 6.2].forEach(bz => addBenchAlcove(-63.45, bz, Math.PI / 2, 2.25, 1.08));
+        // Separate EPDM safety pads with contrasting kerb borders (zero overlaps!)
+        addSafetyPad(-69.0, -25.8, 2.50);                   // Swing Set
+        addSafetyPad(-66.8, -16.2, 2.70);                   // Slide Tower
+        addSafetyPad(-66.2, -7.2, 2.15);                    // Seesaw (dead-center!)
+        addSafetyPad(-70.8, -10.8, 1.65, sandboxDeckMat);   // Sandbox (dedicated pad!)
+        addSafetyPad(-65.8, 2.0, 2.15);                     // Merry-Go-Round
+
+        // ── Park-4: NW Pocket Playground ──
+        addPaverPlaza(-80.4, -49.2, 1.65);
+        addPathStrip(-77.2, -49.2, -80.4, -49.2, 1.15);
+        addPathStrip(-80.4, -49.2, -83.4, -52.5, 0.95);
+        addPathStrip(-80.4, -49.2, -80.2, -44.8, 0.95);
+        addBenchAlcove(-77.8, -51.6, -Math.PI / 2, 2.25, 1.08);
+        addBenchAlcove(-77.8, -46.8, -Math.PI / 2, 2.25, 1.08);
+        addSafetyPad(-83.4, -52.5, 2.25);
+        addSafetyPad(-80.2, -44.8, 2.00);
+    }
+
+    function addParkPolishingProps(parent) {
+        const polish = new THREE.Group();
+        polish.name = 'ParkPolishingDetails';
+        parent.add(polish);
+
+        // Shared materials & geometries (GPU-instanced for 60fps across mobile/tablet/PC!)
+        const hedgeGeo = new THREE.DodecahedronGeometry(0.46, 1);
+        const hedgeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, fog: false });
+        const flowerGeo = new THREE.DodecahedronGeometry(0.24, 0);
+        const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, fog: false });
+        const rockGeo = new THREE.DodecahedronGeometry(0.42, 0);
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a7d80, roughness: 0.92, fog: false });
+        const lilyGeo = new THREE.CircleGeometry(0.28, 12);
+        const lilyMat = new THREE.MeshLambertMaterial({
+            color: 0x166534, side: THREE.DoubleSide, fog: false,
+            polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16
+        });
+        const lotusGeo = new THREE.ConeGeometry(0.11, 0.14, 6);
+        const lotusMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, fog: false });
+        const bollardPostGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.68, 8);
+        const bollardPostMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.45, metalness: 0.65, fog: false });
+        const bollardGlowGeo = new THREE.CylinderGeometry(0.062, 0.062, 0.18, 8);
+        const bollardGlowMat = new THREE.MeshStandardMaterial({
+            color: 0xfff7dc, emissive: 0xffdf9e, emissiveIntensity: 0.15, roughness: 0.25, fog: false
+        });
+        streetLightEmissiveMaterials.push(bollardGlowMat);
+
+        const hedgeItems = [];
+        const flowerItems = [];
+        const rockItems = [];
+        const lilyItems = [];
+        const lotusItems = [];
+        const bollardItems = [];
+
+        const flowerPalette = [0xe11d48, 0xf59e0b, 0xec4899, 0xf97316, 0xef4444];
+        const hedgePalette = [0x166534, 0x15803d, 0x1e6b38, 0x14532d];
+
+        const addShrubCluster = (cx, cz, count, spread, withFlowers = true) => {
+            for (let i = 0; i < count; i++) {
+                const a = (i / count) * Math.PI * 2 + (cx + cz) * 0.17;
+                const r = count === 1 ? 0 : spread * (0.55 + (i % 2) * 0.45);
+                const x = cx + Math.cos(a) * r;
+                const z = cz + Math.sin(a) * r;
+                const s = 0.78 + ((i * 37) % 10) * 0.045;
+                hedgeItems.push({ x, z, sx: s * 1.15, sy: s * 0.72, sz: s * 1.05, yaw: a, color: hedgePalette[i % hedgePalette.length] });
+                if (withFlowers && (i % 2 === 0 || count <= 3)) {
+                    flowerItems.push({
+                        x: x + Math.cos(a + 0.5) * 0.14,
+                        y: 0.28 * s + 0.12,
+                        z: z + Math.sin(a + 0.5) * 0.14,
+                        s: 0.75 + (i % 3) * 0.18,
+                        color: flowerPalette[(Math.abs(Math.round(cx + cz)) + i) % flowerPalette.length]
+                    });
+                }
+            }
+        };
+
+        // ── Park-1: Lush Welcome Garden borders around the cross-axis gazebo plaza ──
+        [[81.8, 3.8], [86.0, 2.2], [86.6, 8.2], [81.9, 9.2]].forEach(([x, z]) => addShrubCluster(x, z, 5, 0.75, true));
+        [[80.0, 5.2], [88.4, 2.4], [87.4, 9.6], [83.2, 10.6]].forEach(([x, z]) => addShrubCluster(x, z, 3, 0.55, true));
+        [[83.1, 3.0], [81.5, 3.9], [80.4, 7.8], [87.2, 5.3]].forEach(([x, z]) => bollardItems.push([x, z]));
+
+        // ── Park-2: Pond shoreline rocks, lily pads, lotus blooms & garden beds ──
+        for (let i = 0; i < 14; i++) {
+            const ang = 0.65 + (i / 13) * Math.PI * 1.35; // Keep wooden deck opening clear on NE edge
+            const rr = 3.02 + (i % 2) * 0.22;
+            rockItems.push({
+                x: -53.2 + Math.cos(ang) * rr,
+                z: 38.4 + Math.sin(ang) * rr,
+                sx: 0.65 + (i % 3) * 0.26,
+                sy: 0.42 + (i % 2) * 0.22,
+                sz: 0.58 + ((i + 1) % 3) * 0.24,
+                yaw: ang * 1.7
+            });
+        }
+        [[-54.4, 37.6], [-52.6, 39.6], [-53.9, 39.3], [-51.8, 38.6], [-54.8, 38.7], [-52.2, 37.4], [-53.4, 36.9]].forEach(([x, z], idx) => {
+            lilyItems.push({ x, z, s: 0.8 + (idx % 3) * 0.22, yaw: idx * 1.3 });
+            if (idx % 2 === 0 || idx === 3) lotusItems.push({ x, z, color: idx % 4 === 0 ? 0xf472b6 : 0xfff1f2 });
+        });
+        [[-57.2, 26.2], [-51.8, 26.0], [-56.6, 34.4], [-50.4, 31.0], [-49.8, 41.2], [-56.2, 41.4]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.72, true));
+        [[-55.6, 24.4], [-54.6, 27.6], [-52.8, 32.8], [-50.4, 34.6], [-49.4, 37.8]].forEach(([x, z]) => bollardItems.push([x, z]));
+
+        // ── Park-3: Manicured promenade borders & playground accents ──
+        for (let z = -29.0; z <= 9.5; z += 5.5) {
+            addShrubCluster(-60.95, z, 3, 0.50, Math.abs(z) % 11 < 6);
+        }
+        [[-68.0, -29.4], [-71.8, -19.2], [-71.4, -14.0], [-69.2, -3.2], [-66.8, 5.8], [-64.8, 9.2]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.68, true));
+        [[-61.35, -28.0], [-61.35, -21.0], [-61.35, -14.0], [-61.35, -7.0], [-61.35, 0.0], [-61.35, 7.0]].forEach(([x, z]) => bollardItems.push([x, z]));
+
+        // ── Park-4: NW Pocket Playground beds & lamps ──
+        [[-86.4, -53.8], [-82.0, -55.2], [-83.4, -46.2], [-78.8, -42.6]].forEach(([x, z]) => addShrubCluster(x, z, 4, 0.65, true));
+        [[-78.4, -49.2], [-81.4, -50.8], [-80.4, -47.0]].forEach(([x, z]) => bollardItems.push([x, z]));
+
+        // Build GPU InstancedMeshes
+        const makeInst = (geo, mat, items, name, setupFn) => {
+            if (!items.length) return;
+            const inst = new THREE.InstancedMesh(geo, mat, items.length);
+            inst.name = name;
+            inst.receiveShadow = true;
+            inst.castShadow = false;
+            inst.frustumCulled = false;
+            const color = new THREE.Color();
+            items.forEach((item, i) => setupFn(inst, item, i, color));
+            inst.instanceMatrix.needsUpdate = true;
+            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            polish.add(inst);
+        };
+
+        makeInst(hedgeGeo, hedgeMat, hedgeItems, 'ParkHedges', (inst, it, i, c) => {
+            const m = metricPropMatrix(new THREE.Vector3(it.x, 0.14 * it.sy, it.z), it.yaw, 1);
+            m.multiply(new THREE.Matrix4().makeScale(it.sx, it.sy, it.sz));
+            inst.setMatrixAt(i, m);
+            c.setHex(it.color);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            inst.setColorAt(i, c);
+        });
+        makeInst(flowerGeo, flowerMat, flowerItems, 'ParkFlowers', (inst, it, i, c) => {
+            const m = metricPropMatrix(new THREE.Vector3(it.x, it.y, it.z), i * 1.1, it.s);
+            inst.setMatrixAt(i, m);
+            c.setHex(it.color);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            inst.setColorAt(i, c);
+        });
+        makeInst(rockGeo, rockMat, rockItems, 'ParkPondBoulders', (inst, it, i) => {
+            const m = metricPropMatrix(new THREE.Vector3(it.x, 0.10, it.z), it.yaw, 1);
+            m.multiply(new THREE.Matrix4().makeScale(it.sx, it.sy, it.sz));
+            inst.setMatrixAt(i, m);
+        });
+        makeInst(lilyGeo, lilyMat, lilyItems, 'ParkPondLilies', (inst, it, i) => {
+            const m = metricPropMatrix(new THREE.Vector3(it.x, 0.085, it.z), it.yaw, it.s);
+            m.multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+            inst.setMatrixAt(i, m);
+        });
+        makeInst(lotusGeo, lotusMat, lotusItems, 'ParkPondLotuses', (inst, it, i, c) => {
+            const m = metricPropMatrix(new THREE.Vector3(it.x, 0.15, it.z), i * 0.9, 1);
+            m.multiply(new THREE.Matrix4().makeRotationX(Math.PI));
+            inst.setMatrixAt(i, m);
+            c.setHex(it.color);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            inst.setColorAt(i, c);
+        });
+        makeInst(bollardPostGeo, bollardPostMat, bollardItems, 'ParkBollardPosts', (inst, [x, z], i) => {
+            inst.setMatrixAt(i, metricPropMatrix(new THREE.Vector3(x, 0.34, z), 0, 1));
+        });
+        makeInst(bollardGlowGeo, bollardGlowMat, bollardItems, 'ParkBollardCaps', (inst, [x, z], i) => {
+            inst.setMatrixAt(i, metricPropMatrix(new THREE.Vector3(x, 0.72, z), 0, 1));
+        });
     }
 
     function addParkPlayEquipment(parent) {
@@ -741,13 +1097,20 @@
         playGroup.name = 'ParkPlayEquipment';
         parent.add(playGroup);
 
-        const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.5 });
-        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
-        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 });
-        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 });
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+        const { roofTex } = getParkTextures();
+        const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.40, metalness: 0.58 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
+        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.42 });
+        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.32 });
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.78 });
+        const stoneBaseMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.85 });
         const sandMat = new THREE.MeshStandardMaterial({ color: 0xe7d294, roughness: 0.95 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.72 });
+        const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, color: 0xffffff, roughness: 0.68 });
+        const bronzeFinialMat = new THREE.MeshStandardMaterial({ color: 0xc29546, roughness: 0.32, metalness: 0.78 });
+        const lanternGlowMat = new THREE.MeshStandardMaterial({
+            color: 0xfff7dc, emissive: 0xffdf9e, emissiveIntensity: 0.25, roughness: 0.2
+        });
+        streetLightEmissiveMaterials.push(lanternGlowMat);
 
         function mountEquip(localGroup, x, z, yaw, scale = 1) {
             const holder = new THREE.Group();
@@ -840,49 +1203,113 @@
 
         function addSandbox(x, z, yaw) {
             const g = new THREE.Group();
-            const rim = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.18, 1.55), woodMat);
-            rim.position.y = 0.09;
+            const cedarMat = new THREE.MeshStandardMaterial({ color: 0x6b3e1e, roughness: 0.80 });
+            const goldenSandMat = new THREE.MeshStandardMaterial({ color: 0xe9c46a, roughness: 0.94 });
+            const rim = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.30, 1.92), cedarMat);
+            rim.position.y = 0.22;
             g.add(rim);
-            const sand = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.14, 1.28), sandMat);
-            sand.position.y = 0.12;
+            const sand = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 1.56), goldenSandMat);
+            sand.position.y = 0.27;
             g.add(sand);
-            mountEquip(g, x, z, yaw, 0.95);
+            // Corner bench seats & colorful toy bucket/spade
+            [[-0.92, -0.78], [0.92, -0.78], [-0.92, 0.78], [0.92, 0.78]].forEach(([cx, cz]) => {
+                const cap = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.07, 0.36), yellowMat);
+                cap.position.set(cx, 0.39, cz);
+                g.add(cap);
+            });
+            const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.19, 8), blueMat);
+            bucket.position.set(0.32, 0.44, 0.20);
+            g.add(bucket);
+            const spade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.05), redMat);
+            spade.position.set(-0.26, 0.45, -0.18);
+            spade.rotation.z = 0.45;
+            g.add(spade);
+            mountEquip(g, x, z, yaw, 0.96);
         }
 
         function addMerryGoRound(x, z) {
             const g = new THREE.Group();
-            const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.0, 0.10, 20), yellowMat);
-            disc.position.y = 0.12;
+            const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.05, 0.11, 24), yellowMat);
+            disc.position.y = 0.11;
             g.add(disc);
-            addSegment(g, 0, 0.12, 0, 0, 0.78, 0, 0.08, poleMat);
+            const rimRing = new THREE.Mesh(new THREE.TorusGeometry(1.00, 0.04, 8, 24), redMat);
+            rimRing.rotation.x = Math.PI / 2;
+            rimRing.position.y = 0.16;
+            g.add(rimRing);
+            addSegment(g, 0, 0.12, 0, 0, 0.80, 0, 0.08, poleMat);
+            const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bronzeFinialMat);
+            cap.position.y = 0.82;
+            g.add(cap);
             for (let i = 0; i < 4; i++) {
                 const a = (i * Math.PI) / 2;
-                const rx = Math.cos(a) * 0.80, rz = Math.sin(a) * 0.80;
+                const rx = Math.cos(a) * 0.82, rz = Math.sin(a) * 0.82;
                 addSegment(g, rx, 0.16, rz, rx, 0.68, rz, 0.028, blueMat);
                 addSegment(g, rx, 0.68, rz, 0, 0.68, 0, 0.028, redMat);
             }
-            mountEquip(g, x, z, 0, 0.95);
+            mountEquip(g, x, z, 0, 0.96);
         }
 
         function addParkGazebo(x, z, yaw) {
             const g = new THREE.Group();
-            const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.62, 0.10, 6), woodMat);
-            pad.position.y = 0.05;
+            // Stepped hexagonal stone & timber plinth
+            const step1 = new THREE.Mesh(new THREE.CylinderGeometry(1.86, 1.94, 0.10, 6), stoneBaseMat);
+            step1.position.y = 0.05;
+            step1.receiveShadow = true;
+            g.add(step1);
+            const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.64, 0.12, 6), woodMat);
+            pad.position.y = 0.14;
+            pad.receiveShadow = true;
             g.add(pad);
+            // Columns + railing panels (leave two entry openings opposite each other!)
             for (let i = 0; i < 6; i++) {
                 const a = (i * Math.PI) / 3;
-                addSegment(g, Math.cos(a) * 1.32, 0.08, Math.sin(a) * 1.32, Math.cos(a) * 1.32, 2.05, Math.sin(a) * 1.32, 0.055, poleMat);
+                const px = Math.cos(a) * 1.34, pz = Math.sin(a) * 1.34;
+                addSegment(g, px, 0.18, pz, px, 2.15, pz, 0.06, poleMat);
+                // Short decorative column plinth collar
+                const base = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.11, 0.22, 6), stoneBaseMat);
+                base.position.set(px, 0.29, pz);
+                g.add(base);
+                // Knee brace curving inward up to eaves
+                const nx = Math.cos(a) * 0.92, nz = Math.sin(a) * 0.92;
+                addSegment(g, px, 1.72, pz, nx, 2.12, nz, 0.032, bronzeFinialMat);
+                // Perimeter top rail & inner wooden bench on 4 of the 6 sides (open front/back entry!)
+                if (i !== 0 && i !== 3) {
+                    const na = ((i + 1) * Math.PI) / 3;
+                    const qx = Math.cos(na) * 1.34, qz = Math.sin(na) * 1.34;
+                    addSegment(g, px, 0.78, pz, qx, 0.78, qz, 0.032, bronzeFinialMat);
+                    const mx = (px + qx) / 2 * 0.88, mz = (pz + qz) / 2 * 0.88;
+                    const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.07, 0.34), woodMat);
+                    benchSeat.position.set(mx, 0.48, mz);
+                    benchSeat.rotation.y = -(a + na) / 2 + Math.PI / 2;
+                    g.add(benchSeat);
+                }
             }
-            const roof = new THREE.Mesh(new THREE.ConeGeometry(1.88, 0.82, 6), roofMat);
-            roof.position.y = 2.45;
+            // Fascia eaves ring + terracotta shingled hexagonal roof + bronze finial spire
+            const eaves = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 1.90, 0.11, 6), poleMat);
+            eaves.position.y = 2.15;
+            g.add(eaves);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(2.04, 0.92, 6), roofMat);
+            roof.position.y = 2.62;
+            roof.castShadow = true;
             g.add(roof);
-            mountEquip(g, x, z, yaw, 0.92);
+            const finial = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), bronzeFinialMat);
+            finial.position.y = 3.12;
+            g.add(finial);
+            const spire = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 8), bronzeFinialMat);
+            spire.position.y = 3.32;
+            g.add(spire);
+            // Hanging warm architectural lantern inside the gazebo ceiling
+            addSegment(g, 0, 2.14, 0, 0, 1.78, 0, 0.018, poleMat);
+            const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), lanternGlowMat);
+            lantern.position.y = 1.66;
+            g.add(lantern);
+            mountEquip(g, x, z, yaw, 0.96);
         }
 
-        // Park-3 Main Playground
+        // Park-3 Main Playground (sandbox separated cleanly onto its own pad, seesaw centered!)
         addSwingSet(-69.0, -25.8, 0.22, 0.92);
         addSlideTower(-66.8, -16.2, Math.PI / 2);
-        addSandbox(-70.2, -9.2, 0.20);
+        addSandbox(-70.8, -10.8, 0.20);
         addSeesaw(-66.2, -7.2, 0.15, 0.92);
         addMerryGoRound(-65.8, 2.0);
 
@@ -1383,23 +1810,23 @@
             const parks = [
                 {
                     name: 'Park-1',
-                    trees: [[79.4, 11.4], [89.2, 7.6], [89.2, 1.4], [79.8, 3.6]],
-                    benches: [[80.6, 6.6, -0.45], [87.8, 4.0, -0.45], [84.4, 9.2, 2.69]]
+                    trees: [[79.6, 11.2], [89.0, 8.2], [89.0, 1.4], [79.8, 3.2]],
+                    benches: [[80.6, 6.8, -0.45], [87.8, 4.0, -0.45], [84.4, 9.6, 2.69]]
                 },
                 {
                     name: 'Park-2',
                     trees: [[-58.8, 25.0], [-47.0, 24.6], [-58.0, 32.0], [-47.0, 44.0], [-51.0, 43.2]],
-                    benches: [[-56.8, 30.8, 0.70], [-50.0, 32.8, -2.35], [-48.5, 39.2, -2.35]]
+                    benches: [[-56.8, 30.8, 0.70], [-50.0, 32.8, -2.35], [-48.6, 39.2, -2.35]]
                 },
                 {
                     name: 'Park-3',
                     trees: [[-75.2, -31.2], [-64.0, -31.5], [-73.5, -21.0], [-72.2, -13.5], [-68.8, -1.5], [-64.2, 11.5]],
-                    benches: [[-62.2, -24.5, Math.PI / 2], [-62.2, -14.5, Math.PI / 2], [-62.2, -4.5, Math.PI / 2], [-62.2, 5.5, Math.PI / 2]]
+                    benches: [[-63.45, -21.0, Math.PI / 2], [-63.45, -11.8, Math.PI / 2], [-63.45, -2.5, Math.PI / 2], [-63.45, 6.2, Math.PI / 2]]
                 },
                 {
                     name: 'Park-4',
                     trees: [[-90.0, -56.5], [-85.5, -56.8], [-80.5, -56.8], [-85.0, -45.0]],
-                    benches: [[-77.6, -53.0, -Math.PI / 2], [-77.6, -48.5, -Math.PI / 2]]
+                    benches: [[-77.8, -51.6, -Math.PI / 2], [-77.8, -46.8, -Math.PI / 2]]
                 }
             ];
             parks.forEach(park => park.trees.forEach(([x, z], index) => placements.push({
@@ -1429,6 +1856,8 @@
             instanceLandscapeModel(bench, benchPlacements, landscaping, 'ParkBenches');
 
             addParkPlayEquipment(landscaping);
+            addParkPolishingProps(landscaping);
+            updateStreetLightGlow();
 
             landscaping.userData = {
                 treeCount: placements.length,
