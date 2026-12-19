@@ -4,8 +4,10 @@ import json
 import struct
 from pathlib import Path
 import numpy as np
+from PIL import Image
 
 REPO = Path(r"C:\aspirohith\avatar3sep")
+VILLA_SRC = Path(r"C:\Users\varsh\Downloads\modern_luxury_villa_house_building_design.glb")
 
 
 def load_glb(path):
@@ -260,12 +262,118 @@ def decimate_glb(glb_path, js_path, var_name, comment, target_tris_per_prim):
     print(f"Decimated {glb_path.name}: {tot_before:,} -> {tot_after:,} tris, size={len(glb)/1024:.1f} KB")
 
 
+def upgrade_house_textures_512(opt_glb_path, js_path, var_name, comment, max_dim=512, quality=86):
+    """Upgrade embedded images in downloaded_house_optimized.glb to crisp 512x512 from source GLB,
+    preserving exact geometry, accessors, triangle count, and Z-fighting-free pool offsets verbatim."""
+    if not VILLA_SRC.exists():
+        print(f"Skipping 512px texture upgrade: missing {VILLA_SRC}")
+        return
+    opt_doc, opt_bin = load_glb(opt_glb_path)
+    src_doc, src_bin = load_glb(VILLA_SRC)
+    src_by_name = {m.get("name", ""): m for m in src_doc.get("materials", [])}
+
+    # Map each opt image index -> source image index by matching material name
+    opt_to_src_img = {}
+    for mat in opt_doc.get("materials", []):
+        mn = mat.get("name", "")
+        opt_ti = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index")
+        sm = src_by_name.get(mn)
+        src_ti = sm.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index") if sm else None
+        if opt_ti is None or src_ti is None:
+            continue
+        opt_si = opt_doc["textures"][opt_ti]["source"]
+        src_si = src_doc["textures"][src_ti]["source"]
+        opt_to_src_img[opt_si] = src_si
+
+    # Re-encode each image buffer from the 1024px source while rebuilding bufferViews cleanly
+    out_bin = bytearray()
+    def append_chunk(raw_b):
+        pad = (-len(out_bin)) % 4
+        if pad:
+            out_bin.extend(b"\x00" * pad)
+        off = len(out_bin)
+        out_bin.extend(raw_b)
+        return off, len(raw_b)
+
+    img_bv_indices = set(im["bufferView"] for im in opt_doc.get("images", []) if "bufferView" in im)
+    # Copy all non-image bufferViews verbatim so geometry/accessors stay bit-exact!
+    for bv_idx, bv in enumerate(opt_doc.get("bufferViews", [])):
+        if bv_idx in img_bv_indices:
+            continue
+        s_off = bv.get("byteOffset", 0)
+        raw_chunk = opt_bin[s_off:s_off + bv["byteLength"]]
+        new_off, new_len = append_chunk(raw_chunk)
+        bv["byteOffset"] = new_off
+        bv["byteLength"] = new_len
+
+    upgraded = 0
+    for img_idx, im in enumerate(opt_doc.get("images", [])):
+        bv_idx = im["bufferView"]
+        bv = opt_doc["bufferViews"][bv_idx]
+        if img_idx in opt_to_src_img:
+            src_im = src_doc["images"][opt_to_src_img[img_idx]]
+            src_bv = src_doc["bufferViews"][src_im["bufferView"]]
+            src_raw = src_bin[src_bv.get("byteOffset", 0):src_bv.get("byteOffset", 0) + src_bv["byteLength"]]
+            pil = Image.open(io.BytesIO(src_raw))
+            keep_png = False
+            if pil.mode in ("RGBA", "LA") or ("transparency" in pil.info):
+                pil = pil.convert("RGBA")
+                if int(np.array(pil)[..., 3].min()) < 250:
+                    keep_png = True
+                else:
+                    pil = pil.convert("RGB")
+            else:
+                pil = pil.convert("RGB")
+            w, h = pil.size
+            if max(w, h) > max_dim:
+                sc = max_dim / max(w, h)
+                pil = pil.resize((max(4, int(round(w * sc))), max(4, int(round(h * sc)))), Image.LANCZOS)
+            buf = io.BytesIO()
+            if keep_png:
+                pil.save(buf, format="PNG", optimize=True)
+                im["mimeType"] = "image/png"
+            else:
+                pil.save(buf, format="JPEG", quality=quality, optimize=True)
+                im["mimeType"] = "image/jpeg"
+            raw_img = buf.getvalue()
+            upgraded += 1
+        else:
+            s_off = bv.get("byteOffset", 0)
+            raw_img = opt_bin[s_off:s_off + bv["byteLength"]]
+        new_off, new_len = append_chunk(raw_img)
+        bv["byteOffset"] = new_off
+        bv["byteLength"] = new_len
+
+    glb = pack_glb(opt_doc, bytes(out_bin))
+    write_glb_and_js(glb, opt_glb_path, js_path, var_name, comment)
+    print(f"Upgraded {opt_glb_path.name}: {upgraded} images -> {max_dim}px (q={quality}), size={len(glb)/1024:.1f} KB")
+
+
 def main():
+    import sys
+    if "--textures-only" in sys.argv:
+        upgrade_house_textures_512(
+            REPO / "downloaded_house_optimized.glb",
+            REPO / "downloaded_house_data.js",
+            "AVATAR3_DOWNLOADED_HOUSE_B64",
+            "Optimized luxury villa GLB (512px textures, Z-fighting-free pool & patio)",
+            max_dim=512,
+            quality=86,
+        )
+        return
     fix_house_glb(
         REPO / "downloaded_house_optimized.glb",
         REPO / "downloaded_house_data.js",
         "AVATAR3_DOWNLOADED_HOUSE_B64",
         "Optimized luxury villa GLB with Z-fighting-free pool & patio",
+    )
+    upgrade_house_textures_512(
+        REPO / "downloaded_house_optimized.glb",
+        REPO / "downloaded_house_data.js",
+        "AVATAR3_DOWNLOADED_HOUSE_B64",
+        "Optimized luxury villa GLB (512px textures, Z-fighting-free pool & patio)",
+        max_dim=512,
+        quality=86,
     )
     fix_house_glb(
         REPO / "downloaded_house_far.glb",

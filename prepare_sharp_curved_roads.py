@@ -55,6 +55,192 @@ def node_mat(node):
     return M
 
 
+def _tileable_fbm(h, w, seed=42, octaves=(4, 8, 16, 32, 64), weights=(0.38, 0.26, 0.18, 0.11, 0.07)):
+    """Generate smooth seamless tileable multi-octave value noise in [-1, 1]."""
+    rng = np.random.default_rng(seed)
+    acc = np.zeros((h, w), dtype=np.float32)
+    for freq, wt in zip(octaves, weights):
+        gy = max(2, freq if h >= w else max(2, round(freq * h / w)))
+        gx = max(2, freq if w >= h else max(2, round(freq * w / h)))
+        grid = rng.uniform(-1.0, 1.0, (gy, gx)).astype(np.float32)
+        pad = np.pad(grid, 1, mode="wrap")
+        pil = Image.fromarray(((pad + 1.0) * 127.5).clip(0, 255).astype(np.uint8), mode="L")
+        pw = max(1, w // gx)
+        ph = max(1, h // gy)
+        up = pil.resize((w + 2 * pw, h + 2 * ph), Image.BICUBIC)
+        crop = up.crop((pw, ph, pw + w, ph + h))
+        arr = (np.asarray(crop, dtype=np.float32) / 127.5) - 1.0
+        acc += arr * wt
+    mx = float(np.max(np.abs(acc))) or 1.0
+    return acc / mx
+
+
+def _png_or_jpeg(pil_img, is_png=False, quality=88):
+    buf = io.BytesIO()
+    if is_png:
+        pil_img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), "image/png"
+    pil_img.save(buf, format="JPEG", quality=quality, optimize=True)
+    return buf.getvalue(), "image/jpeg"
+
+
+def synthesize_road_texture(mname):
+    """Synthesize crisp photorealistic PBR textures for all 6 road materials."""
+    if mname in ("Road", "RoadClear"):
+        H, W = 512, 512
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        u = xx / W
+        rng = np.random.default_rng(101 if mname == "Road" else 102)
+        macro = _tileable_fbm(H, W, seed=11, octaves=(4, 8, 16), weights=(0.50, 0.32, 0.18))
+        fine = _tileable_fbm(H, W, seed=23, octaves=(24, 48, 96), weights=(0.45, 0.35, 0.20))
+        grit = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
+        speck_bright = (rng.random((H, W)) > 0.962).astype(np.float32) * rng.uniform(14.0, 28.0, (H, W))
+        speck_dark = (rng.random((H, W)) > 0.955).astype(np.float32) * rng.uniform(-16.0, -7.0, (H, W))
+
+        # Deep charcoal-slate fine-aggregate asphalt (base ~62,65,70)
+        base_r = 62.0 + macro * 6.5 + fine * 5.0 + grit * 4.5 + speck_bright + speck_dark
+        base_g = 65.0 + macro * 6.5 + fine * 5.0 + grit * 4.5 + speck_bright + speck_dark
+        base_b = 70.0 + macro * 6.8 + fine * 5.2 + grit * 4.6 + speck_bright + speck_dark
+
+        if mname == "Road":
+            # Subtle dual wheel-track wear sheen along each lane
+            wear = (
+                np.exp(-((u - 0.24) / 0.075) ** 2) +
+                np.exp(-((u - 0.36) / 0.065) ** 2) * 0.65 +
+                np.exp(-((u - 0.64) / 0.065) ** 2) * 0.65 +
+                np.exp(-((u - 0.76) / 0.075) ** 2)
+            )
+            base_r -= wear * 5.5
+            base_g -= wear * 5.5
+            base_b -= wear * 5.0
+
+            # Subtle darkened gutter shadow along both curb edges
+            gutter = np.clip((0.065 - u) / 0.065, 0.0, 1.0) + np.clip((u - 0.935) / 0.065, 0.0, 1.0)
+            base_r -= gutter * 11.0
+            base_g -= gutter * 11.0
+            base_b -= gutter * 10.0
+
+            # Subtle crisp white edge-guide lines along curb shoulders
+            edge_line = ((u >= 0.048) & (u <= 0.064)) | ((u >= 0.936) & (u <= 0.952))
+            edge_paint = edge_line.astype(np.float32) * (0.78 + fine * 0.05).clip(0.65, 0.88)
+            base_r = base_r * (1.0 - edge_paint) + 216.0 * edge_paint
+            base_g = base_g * (1.0 - edge_paint) + 214.0 * edge_paint
+            base_b = base_b * (1.0 - edge_paint) + 208.0 * edge_paint
+
+            # Crisp warm-white thermoplastic dashed center line (runs along V: matches pack UV!)
+            v = yy / H
+            dash = (np.abs(u - 0.500) <= 0.015) & (v >= 0.22) & (v <= 0.78)
+            paint = dash.astype(np.float32) * (0.94 + grit * 0.02).clip(0.84, 1.0)
+            base_r = base_r * (1.0 - paint) + 236.0 * paint
+            base_g = base_g * (1.0 - paint) + 234.0 * paint
+            base_b = base_b * (1.0 - paint) + 226.0 * paint
+
+        rgb = np.stack([base_r, base_g, base_b], axis=-1).clip(0, 255).astype(np.uint8)
+        pil_out = Image.fromarray(rgb, mode="RGB")
+        pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
+        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+
+    if mname == "material":
+        # Brushed warm architectural concrete paving slabs (4x4 chamfered 60x60cm tiles)
+        H, W = 512, 512
+        rng = np.random.default_rng(204)
+        grain = _tileable_fbm(H, W, seed=41, octaves=(8, 16, 32, 64), weights=(0.32, 0.28, 0.24, 0.16))
+        sand = rng.normal(0.0, 2.8, (H, W)).astype(np.float32)
+        grid_n = 4
+        ts = H // grid_n
+        yy, xx = np.mgrid[0:H, 0:W]
+        ty = (yy // ts) % grid_n
+        tx = (xx // ts) % grid_n
+        ly = yy % ts
+        lx = xx % ts
+        slab_shift = np.array([
+            [ 3.5, -2.5,  1.5, -4.0],
+            [-3.0,  4.0, -1.5,  2.0],
+            [ 1.0, -3.5,  4.5, -2.0],
+            [-1.5,  2.5, -3.0,  3.5],
+        ], dtype=np.float32)[ty, tx]
+        r = 178.0 + slab_shift + grain * 8.0 + sand
+        g = 174.0 + slab_shift + grain * 7.8 + sand
+        b = 166.0 + slab_shift * 0.9 + grain * 7.4 + sand
+        hi = ((lx >= 2) & (lx <= 4)) | ((ly >= 2) & (ly <= 4))
+        sh = ((lx >= ts - 5) & (lx <= ts - 3)) | ((ly >= ts - 5) & (ly <= ts - 3))
+        grout = (lx < 2) | (lx >= ts - 2) | (ly < 2) | (ly >= ts - 2)
+        r = np.where(hi, r + 10.0, np.where(sh, r - 11.0, r))
+        g = np.where(hi, g + 10.0, np.where(sh, g - 11.0, g))
+        b = np.where(hi, b + 9.0,  np.where(sh, b - 10.0, b))
+        r = np.where(grout, 120.0 + sand * 0.6, r)
+        g = np.where(grout, 117.0 + sand * 0.6, g)
+        b = np.where(grout, 110.0 + sand * 0.6, b)
+        rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
+        pil_out = Image.fromarray(rgb, mode="RGB")
+        pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
+        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+
+    if mname == "bord":
+        # Crisp precast granite-concrete kerbstones (jointed every 128px along U)
+        H, W = 128, 512
+        rng = np.random.default_rng(305)
+        grain = _tileable_fbm(H, W, seed=53, octaves=(6, 12, 24), weights=(0.45, 0.35, 0.20))
+        sand = rng.normal(0.0, 3.2, (H, W)).astype(np.float32)
+        yy, xx = np.mgrid[0:H, 0:W]
+        v = yy / H
+        blk = (xx // 128) % 4
+        bshift = np.array([-3.0, 2.5, -1.0, 3.5], dtype=np.float32)[blk]
+        profile = 10.0 * np.exp(-((v - 0.14) / 0.12) ** 2) - 24.0 * np.clip((v - 0.68) / 0.32, 0.0, 1.0)
+        r = 160.0 + bshift + profile + grain * 8.0 + sand
+        g = 157.0 + bshift + profile + grain * 7.8 + sand
+        b = 150.0 + bshift + profile + grain * 7.2 + sand
+        joint = (xx % 128) < 3
+        r = np.where(joint, 96.0 + sand * 0.5, r)
+        g = np.where(joint, 94.0 + sand * 0.5, g)
+        b = np.where(joint, 88.0 + sand * 0.5, b)
+        rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
+        pil_out = Image.fromarray(rgb, mode="RGB")
+        pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
+        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+
+    if mname == "grass":
+        # Natural olive-emerald grass-blade turf calibrated to match avatar3_3d_ground_data.js (~66,120,52)
+        H, W = 512, 512
+        rng = np.random.default_rng(409)
+        macro = _tileable_fbm(H, W, seed=61, octaves=(4, 8, 16), weights=(0.50, 0.32, 0.18))
+        blades = _tileable_fbm(H, W, seed=79, octaves=(32, 64, 128), weights=(0.35, 0.35, 0.30))
+        micro = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
+        dry = np.clip(macro * 0.7 + blades * 0.5 - 0.35, 0.0, 1.0)
+        r = 66.0 + macro * 9.0 + blades * 11.0 + micro * 5.0 + dry * 22.0
+        g = 120.0 + macro * 13.0 + blades * 14.0 + micro * 6.5 + dry * 6.0
+        b = 52.0 + macro * 6.0 + blades * 7.0 + micro * 3.5 + dry * 2.0
+        rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
+        pil_out = Image.fromarray(rgb, mode="RGB")
+        pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
+        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+
+    if mname == "decal1":
+        # Refined architectural warm-white thermoplastic crosswalk bars with transparent asphalt gaps
+        H, W = 512, 512
+        rng = np.random.default_rng(512)
+        wear = _tileable_fbm(H, W, seed=91, octaves=(8, 16, 32), weights=(0.45, 0.35, 0.20))
+        grit = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        u = xx / W
+        v = yy / H
+        # 6 evenly spaced bars matching Russian pack UV layout (0..0.129, 0.168..0.297, ..., 0.84..0.969)
+        in_bar = np.zeros((H, W), dtype=bool)
+        for bx0 in (0.008, 0.174, 0.340, 0.506, 0.672, 0.838):
+            in_bar |= (u >= bx0) & (u <= bx0 + 0.114)
+        in_bar &= (v >= 0.02) & (v <= 0.98)
+        alpha = np.where(in_bar, np.clip(236.0 + wear * 18.0 + grit * 9.0, 195.0, 255.0), 0.0).astype(np.uint8)
+        r = np.clip(236.0 + wear * 6.0 + grit * 3.0, 212, 248).astype(np.uint8)
+        g = np.clip(234.0 + wear * 6.0 + grit * 3.0, 210, 246).astype(np.uint8)
+        b = np.clip(228.0 + wear * 6.0 + grit * 3.0, 202, 242).astype(np.uint8)
+        rgba = np.stack([r, g, b, alpha], axis=-1)
+        pil_out = Image.fromarray(rgba, mode="RGBA")
+        pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
+        return _png_or_jpeg(pil_out, is_png=True)
+
+    return None
+
+
 def encode_pack_img(doc, binary, img_idx, max_dim=512, force_png=False, quality=84):
     im_def = doc["images"][img_idx]
     bv = doc["bufferViews"][im_def["bufferView"]]
@@ -609,11 +795,23 @@ def main():
         if mm: acc["min"] = [float(x) for x in a.min(0)]; acc["max"] = [float(x) for x in a.max(0)]
         idx = len(accessors); accessors.append(acc); return idx
 
+    rough_spec = {
+        "Road": 0.74,
+        "RoadClear": 0.74,
+        "material": 0.86,
+        "bord": 0.86,
+        "grass": 0.95,
+        "decal1": 0.80,
+    }
     for mname, b in mb.buckets.items():
         if not b["pos"]:
             continue
-        pack_idx, is_png = img_map_spec.get(mname, (13, False))
-        img_bytes, mime = encode_pack_img(doc, binary, pack_idx, max_dim=512, force_png=is_png, quality=85)
+        synth = synthesize_road_texture(mname)
+        if synth is not None:
+            img_bytes, mime = synth
+        else:
+            pack_idx, is_png = img_map_spec.get(mname, (13, False))
+            img_bytes, mime = encode_pack_img(doc, binary, pack_idx, max_dim=512, force_png=is_png, quality=85)
         tex_i = len(textures)
         textures.append({"sampler": 0, "source": len(images)})
         images.append({"bufferView": append_bytes(img_bytes), "mimeType": mime})
@@ -622,10 +820,10 @@ def main():
         mat_def = {
             "name": mname,
             "pbrMetallicRoughness": {
-                "baseColorFactor": [0.85, 0.85, 0.85, 1.0] if mname in ("Road", "RoadClear") else ([0.95, 1.0, 0.95, 1.0] if mname == "grass" else [0.92, 0.92, 0.92, 1.0]),
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
                 "baseColorTexture": {"index": tex_i},
                 "metallicFactor": 0.0,
-                "roughnessFactor": 0.88,
+                "roughnessFactor": rough_spec.get(mname, 0.86),
             },
         }
         if mname == "decal1":

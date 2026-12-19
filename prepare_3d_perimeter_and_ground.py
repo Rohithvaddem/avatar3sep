@@ -39,7 +39,9 @@ def main():
     b0 = arr[..., 2].astype(np.int16)
     a0 = arr[..., 3]
 
-    # Step 1: Recolor ALL pale-blue plot islands (and interior text/circles) to crisp manicured green turf
+    # Step 1: Build clean seamless manicured turf across the entire 3D layout ground.
+    # (3D modular roads cover every real avenue; replacing leftover 2D black roads & white rims
+    # eliminates all jagged black triangular corner scars peeking outside rounded 3D curbs!)
     sat = np.maximum.reduce([r0, g0, b0]) - np.minimum.reduce([r0, g0, b0])
     is_blue_fill = (a0 > 200) & (r0 >= 175) & (g0 >= 198) & (b0 >= 206) & (b0 >= r0 - 4) & (sat <= 55)
     is_bright_white = (a0 > 200) & (r0 >= 228) & (g0 >= 228) & (b0 >= 228)
@@ -54,23 +56,24 @@ def main():
     )
 
     out = arr.copy()
-    is_dark_asphalt = (r0 < 95) & (g0 < 95) & (b0 < 95)
-    outer_halo = ndimage.binary_dilation(island_mask, iterations=1) & (~island_mask) & (a0 > 180) & (~is_dark_asphalt)
-    paint_mask = island_mask | outer_halo
-
     yy, xx = np.mgrid[0:H, 0:W]
-    stripe = (((xx // 22) + (yy // 22)) % 2).astype(np.float32) * 3.0
-    noise = (((xx * 37 + yy * 91) ^ (xx * 13)) % 11).astype(np.float32) - 5.0
-    out[paint_mask, 0] = np.clip(69.0 + stripe * 0.6 + noise * 0.45, 55, 86).astype(np.uint8)[paint_mask]
-    out[paint_mask, 1] = np.clip(138.0 + stripe + noise * 0.65, 122, 156).astype(np.uint8)[paint_mask]
-    out[paint_mask, 2] = np.clip(56.0 + stripe * 0.5 + noise * 0.4, 44, 70).astype(np.uint8)[paint_mask]
-    out[paint_mask, 3] = 255
+    # Crisp dual-scale mowing stripes + deterministic organic turf micro-grain
+    mow_ns = ((xx // 26) % 2).astype(np.float32) * 4.0
+    mow_ew = ((yy // 26) % 2).astype(np.float32) * 2.0
+    macro = (np.sin(xx * 0.019 + yy * 0.008) * np.cos(yy * 0.023 - xx * 0.011)).astype(np.float32) * 4.5
+    noise = (((xx * 37 + yy * 91) ^ (xx * 13)) % 13).astype(np.float32) - 6.0
 
-    # Subtle stone rim around plot islands where plots meet asphalt
-    island_edge = island_mask & (~ndimage.binary_erosion(island_mask, iterations=2))
-    out[island_edge, 0] = 178
-    out[island_edge, 1] = 186
-    out[island_edge, 2] = 174
+    # Natural olive-emerald base meadow grass (harmonizes with road grass verges & park landscaping)
+    out[..., 0] = np.clip(64.0 + mow_ns * 0.55 + macro * 0.45 + noise * 0.50, 48, 86).astype(np.uint8)
+    out[..., 1] = np.clip(116.0 + mow_ns * 0.90 + macro * 0.65 + noise * 0.70, 96, 138).astype(np.uint8)
+    out[..., 2] = np.clip(50.0 + mow_ns * 0.40 + macro * 0.35 + noise * 0.40, 38, 68).astype(np.uint8)
+    out[..., 3] = a0
+
+    # Slightly fresher manicured residential lawn tone inside each plot island block
+    out[island_mask, 0] = np.clip(70.0 + mow_ns * 0.65 + mow_ew * 0.35 + noise * 0.45, 56, 92).astype(np.uint8)[island_mask]
+    out[island_mask, 1] = np.clip(124.0 + mow_ns * 0.95 + mow_ew * 0.55 + noise * 0.65, 108, 144).astype(np.uint8)[island_mask]
+    out[island_mask, 2] = np.clip(54.0 + mow_ns * 0.45 + mow_ew * 0.25 + noise * 0.35, 42, 72).astype(np.uint8)[island_mask]
+    out[island_mask, 3] = 255
 
     # Step 2: EXACT straight surveyor boundary polygon (zero wavy 2D tree blobs!)
     # Open strictly across the East Entrance Arch at px (2126, 626) <-> (2160, 682)!
@@ -116,40 +119,16 @@ def main():
     ImageDraw.Draw(mask_hi).polygon([(x * 2, y * 2) for x, y in mask_poly], fill=255)
     mask_a = np.array(mask_hi.resize((W, H), Image.LANCZOS), dtype=np.float32) / 255.0
 
-    # Clip strictly outside the clean polygon -> 100% transparent AND zero RGB to prevent mipmap bleed!
-    new_alpha = np.round(out[..., 3].astype(np.float32) * mask_a).astype(np.uint8)
+    # Clip strictly to the razor-straight perimeter polygon -> solid grass inside, zero RGB outside (no mipmap bleed!)
+    new_alpha = np.round(mask_a * 255.0).astype(np.uint8)
     out[..., 3] = new_alpha
     out[new_alpha == 0, :3] = 0
 
-    # Step 3: Clean any remaining stray 2D painted tree/yellow/dimension pixels strictly inside the border band
-    r, g, b = out[..., 0].astype(np.int16), out[..., 1].astype(np.int16), out[..., 2].astype(np.int16)
-    inside = new_alpha > 128
-    is_clean_green = (r >= 50) & (r <= 88) & (g >= 118) & (g <= 160) & (b >= 40) & (b <= 72)
-    is_dark_road = (r < 62) & (g < 62) & (b < 62)
-    is_road_dash = (r > 210) & (g > 210) & (b > 210)
-    is_white_rim = (r > 168) & (g > 175) & (b > 162) & (np.abs(r - g) < 16) & (np.abs(g - b) < 18)
-
-    inner_core = ndimage.binary_erosion(inside, structure=np.ones((5, 5)), iterations=10)
-    border_band = inside & (~inner_core)
-    park_seam = np.zeros((H, W), dtype=bool)
-    park_seam[840:922, 625:820] = True   # 2D palms between Park-2 & H2 road
-    park_seam[310:345, 415:465] = True   # 2D trees between Park-4 & H1
-    park_seam[108:155, 680:770] = True   # stray "40" at top of Plot 198
-    park_seam[900:1060, 1680:2020] = True  # faint inner rim line along diag south hedge
-
-    cleanup = (border_band | park_seam) & inside
-    is_junk = cleanup & (~is_clean_green) & (~is_dark_road) & (~is_road_dash) & (~is_white_rim)
-    out[is_junk, 0] = 58
-    out[is_junk, 1] = 125
-    out[is_junk, 2] = 47
-    out[is_junk, 3] = 255
-
-    # Ensure crisp emerald edge inside polygon where transparent pinholes remained (zero white fringe)
-    fill_holes = ndimage.binary_fill_holes(new_alpha > 128) & (new_alpha < 245)
-    out[fill_holes, 0] = 58
-    out[fill_holes, 1] = 125
-    out[fill_holes, 2] = 47
-    out[fill_holes, 3] = 255
+    # Keep mowing-stripe meadow green crisp up to the exact anti-aliased edge (zero white halo bleed)
+    fringe = (new_alpha > 0) & (new_alpha < 245)
+    out[fringe, 0] = 64
+    out[fringe, 1] = 116
+    out[fringe, 2] = 50
 
     # Save crisp clean treeless 3D ground texture bundle
     out_img = Image.fromarray(out, mode="RGBA")
