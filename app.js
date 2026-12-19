@@ -399,33 +399,49 @@ function getStatusColor(status) {
 
 let tooltipRAF = null;
 
+function isAvatar3ClubhousePlot(plotNo, project = currentProject) {
+    return project === 'avatar3' && String(plotNo).trim() === '6';
+}
+
 function showPlotHoverTooltip(e, plotNo) {
     if (tooltipRAF) cancelAnimationFrame(tooltipRAF);
     tooltipRAF = requestAnimationFrame(() => {
         const tooltip = document.getElementById('plotHoverTooltip');
         if (!tooltip) return;
         
-        const dataSource = avatarDataPool[currentProject] || [];
-        const detail = dataSource.find(p => String(p.plot_no) === String(plotNo));
-        const status = detail ? detail.plot_status : 'AVAILABLE';
-        const facing = detail && detail.facing ? detail.facing : 'N/A';
-        const area = detail && detail.plot_size ? detail.plot_size + ' Sq. Yds' : 'N/A';
-        const color = getStatusColor(status);
-        
         const hoverNo = document.getElementById('hoverPlotNo');
         const hoverStatus = document.getElementById('hoverPlotStatus');
         const hoverArea = document.getElementById('hoverPlotArea');
         const hoverFacing = document.getElementById('hoverPlotFacing');
-        
-        if (hoverNo) hoverNo.textContent = `Plot #${plotNo}`;
-        if (hoverStatus) {
-            hoverStatus.textContent = status;
-            hoverStatus.style.setProperty('--badge-color', color);
-            hoverStatus.style.setProperty('--badge-glow', color);
-            hoverStatus.style.backgroundColor = color;
+
+        if (isAvatar3ClubhousePlot(plotNo)) {
+            if (hoverNo) hoverNo.textContent = 'Clubhouse (Plot #6)';
+            if (hoverStatus) {
+                hoverStatus.textContent = 'CLUBHOUSE • NOT FOR SALE';
+                hoverStatus.style.setProperty('--badge-color', '#1e3a8a');
+                hoverStatus.style.setProperty('--badge-glow', '#1e3a8a');
+                hoverStatus.style.backgroundColor = '#1e3a8a';
+            }
+            if (hoverArea) hoverArea.textContent = 'Amenity';
+            if (hoverFacing) hoverFacing.textContent = 'Clubhouse & Pool';
+        } else {
+            const dataSource = avatarDataPool[currentProject] || [];
+            const detail = dataSource.find(p => String(p.plot_no) === String(plotNo));
+            const status = detail ? detail.plot_status : 'AVAILABLE';
+            const facing = detail && detail.facing ? detail.facing : 'N/A';
+            const area = detail && detail.plot_size ? detail.plot_size + ' Sq. Yds' : 'N/A';
+            const color = getStatusColor(status);
+            
+            if (hoverNo) hoverNo.textContent = `Plot #${plotNo}`;
+            if (hoverStatus) {
+                hoverStatus.textContent = status;
+                hoverStatus.style.setProperty('--badge-color', color);
+                hoverStatus.style.setProperty('--badge-glow', color);
+                hoverStatus.style.backgroundColor = color;
+            }
+            if (hoverArea) hoverArea.textContent = area;
+            if (hoverFacing) hoverFacing.textContent = facing;
         }
-        if (hoverArea) hoverArea.textContent = area;
-        if (hoverFacing) hoverFacing.textContent = facing;
         
         // Position tooltip near cursor with offset to avoid blocking cursor
         const x = e.clientX + 15;
@@ -499,11 +515,18 @@ function renderPlotDots() {
             dot.dataset.facing = detail && detail.facing ? detail.facing : 'Unknown';
             dot.dataset.status = status;
             
-            dot.style.setProperty('--plot-color', getStatusColor(status));
-            if (isAdminLoggedIn && detail && (detail.customer_name || detail.lead_source)) {
+            const isClubhouse = isAvatar3ClubhousePlot(plotNo);
+            dot.style.setProperty('--plot-color', isClubhouse ? '#1e3a8a' : getStatusColor(status));
+            if (isClubhouse) {
+                dot.dataset.clubhouse = 'true';
+                dot.setAttribute('aria-disabled', 'true');
+                dot.style.cursor = 'default';
+                dot.title = 'Clubhouse (Amenity — Not for Sale)';
+            }
+            if (!isClubhouse && isAdminLoggedIn && detail && (detail.customer_name || detail.lead_source)) {
                 dot.style.boxShadow = '0 0 0 2px #3b82f6, 0 0 8px var(--plot-color)';
             }
-            if (isAdminLoggedIn && simulatedLocks[plotNo]) {
+            if (!isClubhouse && isAdminLoggedIn && simulatedLocks[plotNo]) {
                 dot.classList.add('agent-locked');
                 dot.title = `Locked by ${simulatedLocks[plotNo].agent} (${simulatedLocks[plotNo].timeAgo}m ago)`;
                 const lockBadge = document.createElement('span');
@@ -531,6 +554,7 @@ function renderPlotDots() {
                     highlightActiveMapperButton();
                     return;
                 }
+                if (isClubhouse) return;
                 openPlotModal(plotNo);
             });
             
@@ -908,7 +932,7 @@ function setupSearch() {
 function renderSearchSuggestions(query) {
     const coordsSource = avatarCoordsPool[currentProject] || {};
     const matches = Object.keys(coordsSource)
-        .filter(no => no.toLowerCase().startsWith(query))
+        .filter(no => !isAvatar3ClubhousePlot(no) && no.toLowerCase().startsWith(query))
         .slice(0, 5); // Max 5 suggestions
         
     if (matches.length > 0) {
@@ -1008,7 +1032,8 @@ function focusOnPlot(plotNo) {
     
     applyTransform();
     
-    // Open plot details modal
+    // Open plot details modal (disabled for Plot 6 Clubhouse amenity)
+    if (isAvatar3ClubhousePlot(plotNo)) return;
     openPlotModal(plotNo);
 }
 
@@ -2367,6 +2392,7 @@ function highlightSelectedPlot(plotNo) {
     window.highlight3DPlotLocation?.(plotNo);
 }
 function openPlotModal(plotNo) {
+    if (isAvatar3ClubhousePlot(plotNo)) return;
     highlightSelectedPlot(plotNo);
     selectedVisitPlot = {project:currentProject,plotNo:String(plotNo)};
     const item = plotData.find(p => String(p.plot_no) === String(plotNo)) || {
@@ -4399,11 +4425,12 @@ function refreshLeafletMarkers() {
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 2500 1406');svg.setAttribute('preserveAspectRatio','none');svg.innerHTML=marks;
     svg.style.pointerEvents='none';
     svg.querySelectorAll('[data-plot]').forEach(group=>{
-        group.style.pointerEvents='all';group.style.cursor='pointer';
         const plotNo=group.dataset.plot;
+        const isClubhouse=isAvatar3ClubhousePlot(plotNo);
+        group.style.pointerEvents='all';group.style.cursor=isClubhouse?'default':'pointer';
         group.addEventListener('mousemove',event=>showPlotHoverTooltip(event,plotNo));
         group.addEventListener('mouseleave',hidePlotHoverTooltip);
-        group.addEventListener('click',event=>{L.DomEvent.stopPropagation(event);hidePlotHoverTooltip();openPlotModal(plotNo);});
+        group.addEventListener('click',event=>{L.DomEvent.stopPropagation(event);hidePlotHoverTooltip();if(isClubhouse)return;openPlotModal(plotNo);});
     });
     const {bounds,rotation}=satellitePlotFrame;
     const RotatedSvg=L.SVGOverlay.extend({_applyLayoutRotation:L.ImageOverlay.Rotated.prototype._applyLayoutRotation,_reset:L.ImageOverlay.Rotated.prototype._reset,_animateZoom:L.ImageOverlay.Rotated.prototype._animateZoom});
@@ -4977,6 +5004,7 @@ function setupMapTipTimer() {
 // ----------------------------------------------------
 let smartFinderCriteria=null;
 function matchesSmartFinder(plot, criteria, project) {
+    if (project === 'avatar3' && String(plot?.plot_no).trim() === '6') return false;
     const status=String(plot.plot_status || '').toUpperCase().trim();
     const facing=String(plot.facing || '').trim().toLowerCase();
     const size=parseFloat(String(plot.plot_size || '').replace(/[^0-9.]/g,''));

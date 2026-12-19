@@ -356,9 +356,9 @@ def main():
             REPO / "downloaded_house_optimized.glb",
             REPO / "downloaded_house_data.js",
             "AVATAR3_DOWNLOADED_HOUSE_B64",
-            "Optimized luxury villa GLB (512px textures, Z-fighting-free pool & patio)",
-            max_dim=512,
-            quality=86,
+            "Optimized luxury villa GLB (1024px textures, Z-fighting-free pool & patio)",
+            max_dim=1024,
+            quality=85,
         )
         return
     fix_house_glb(

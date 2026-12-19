@@ -85,67 +85,69 @@ def _png_or_jpeg(pil_img, is_png=False, quality=88):
 
 
 def synthesize_road_texture(mname):
-    """Synthesize crisp photorealistic PBR textures for all 6 road materials."""
+    """Synthesize max-detail 1024px photorealistic PBR textures for all 6 road materials."""
     if mname in ("Road", "RoadClear"):
-        H, W = 512, 512
+        H, W = 1024, 1024
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         u = xx / W
         rng = np.random.default_rng(101 if mname == "Road" else 102)
-        macro = _tileable_fbm(H, W, seed=11, octaves=(4, 8, 16), weights=(0.50, 0.32, 0.18))
-        fine = _tileable_fbm(H, W, seed=23, octaves=(24, 48, 96), weights=(0.45, 0.35, 0.20))
+        macro = _tileable_fbm(H, W, seed=11, octaves=(4, 8, 16), weights=(0.48, 0.32, 0.20))
+        mid = _tileable_fbm(H, W, seed=17, octaves=(24, 48, 96), weights=(0.42, 0.35, 0.23))
+        fine = _tileable_fbm(H, W, seed=23, octaves=(64, 128, 256), weights=(0.42, 0.34, 0.24))
         grit = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
-        speck_bright = (rng.random((H, W)) > 0.962).astype(np.float32) * rng.uniform(14.0, 28.0, (H, W))
-        speck_dark = (rng.random((H, W)) > 0.955).astype(np.float32) * rng.uniform(-16.0, -7.0, (H, W))
+        speck_bright = (rng.random((H, W)) > 0.956).astype(np.float32) * rng.uniform(14.0, 32.0, (H, W))
+        speck_dark = (rng.random((H, W)) > 0.948).astype(np.float32) * rng.uniform(-18.0, -7.0, (H, W))
 
-        # Deep charcoal-slate fine-aggregate asphalt (base ~62,65,70)
-        base_r = 62.0 + macro * 6.5 + fine * 5.0 + grit * 4.5 + speck_bright + speck_dark
-        base_g = 65.0 + macro * 6.5 + fine * 5.0 + grit * 4.5 + speck_bright + speck_dark
-        base_b = 70.0 + macro * 6.8 + fine * 5.2 + grit * 4.6 + speck_bright + speck_dark
+        # Deep charcoal-slate fine-aggregate macadam asphalt (base ~62,65,70)
+        base_r = 62.0 + macro * 6.5 + mid * 4.2 + fine * 5.2 + grit * 4.8 + speck_bright + speck_dark
+        base_g = 65.0 + macro * 6.5 + mid * 4.2 + fine * 5.2 + grit * 4.8 + speck_bright + speck_dark
+        base_b = 70.0 + macro * 6.8 + mid * 4.4 + fine * 5.4 + grit * 5.0 + speck_bright + speck_dark
 
         if mname == "Road":
-            # Subtle dual wheel-track wear sheen along each lane
+            # Realistic dual wheel-track wear sheen along each lane
             wear = (
                 np.exp(-((u - 0.24) / 0.075) ** 2) +
                 np.exp(-((u - 0.36) / 0.065) ** 2) * 0.65 +
                 np.exp(-((u - 0.64) / 0.065) ** 2) * 0.65 +
                 np.exp(-((u - 0.76) / 0.075) ** 2)
             )
-            base_r -= wear * 5.5
-            base_g -= wear * 5.5
-            base_b -= wear * 5.0
+            base_r -= wear * 5.8
+            base_g -= wear * 5.8
+            base_b -= wear * 5.2
 
             # Subtle darkened gutter shadow along both curb edges
             gutter = np.clip((0.065 - u) / 0.065, 0.0, 1.0) + np.clip((u - 0.935) / 0.065, 0.0, 1.0)
-            base_r -= gutter * 11.0
-            base_g -= gutter * 11.0
-            base_b -= gutter * 10.0
+            base_r -= gutter * 11.5
+            base_g -= gutter * 11.5
+            base_b -= gutter * 10.5
 
-            # Subtle crisp white edge-guide lines along curb shoulders
+            # Crisp white edge-guide lines along curb shoulders
             edge_line = ((u >= 0.048) & (u <= 0.064)) | ((u >= 0.936) & (u <= 0.952))
-            edge_paint = edge_line.astype(np.float32) * (0.78 + fine * 0.05).clip(0.65, 0.88)
-            base_r = base_r * (1.0 - edge_paint) + 216.0 * edge_paint
-            base_g = base_g * (1.0 - edge_paint) + 214.0 * edge_paint
-            base_b = base_b * (1.0 - edge_paint) + 208.0 * edge_paint
+            edge_paint = edge_line.astype(np.float32) * (0.80 + fine * 0.05).clip(0.66, 0.90)
+            base_r = base_r * (1.0 - edge_paint) + 218.0 * edge_paint
+            base_g = base_g * (1.0 - edge_paint) + 216.0 * edge_paint
+            base_b = base_b * (1.0 - edge_paint) + 210.0 * edge_paint
 
             # Crisp warm-white thermoplastic dashed center line (runs along V: matches pack UV!)
             v = yy / H
             dash = (np.abs(u - 0.500) <= 0.015) & (v >= 0.22) & (v <= 0.78)
-            paint = dash.astype(np.float32) * (0.94 + grit * 0.02).clip(0.84, 1.0)
-            base_r = base_r * (1.0 - paint) + 236.0 * paint
-            base_g = base_g * (1.0 - paint) + 234.0 * paint
-            base_b = base_b * (1.0 - paint) + 226.0 * paint
+            paint = dash.astype(np.float32) * (0.95 + grit * 0.025).clip(0.84, 1.0)
+            base_r = base_r * (1.0 - paint) + 238.0 * paint
+            base_g = base_g * (1.0 - paint) + 236.0 * paint
+            base_b = base_b * (1.0 - paint) + 228.0 * paint
 
         rgb = np.stack([base_r, base_g, base_b], axis=-1).clip(0, 255).astype(np.uint8)
         pil_out = Image.fromarray(rgb, mode="RGB")
         pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
-        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+        return _png_or_jpeg(pil_out, is_png=False, quality=86)
 
     if mname == "material":
-        # Brushed warm architectural concrete paving slabs (4x4 chamfered 60x60cm tiles)
-        H, W = 512, 512
+        # Brushed warm architectural concrete paving slabs (4x4 chamfered 60x60cm tiles at 1024px)
+        H, W = 1024, 1024
         rng = np.random.default_rng(204)
-        grain = _tileable_fbm(H, W, seed=41, octaves=(8, 16, 32, 64), weights=(0.32, 0.28, 0.24, 0.16))
-        sand = rng.normal(0.0, 2.8, (H, W)).astype(np.float32)
+        grain = _tileable_fbm(H, W, seed=41, octaves=(8, 16, 32, 64, 128), weights=(0.28, 0.24, 0.20, 0.16, 0.12))
+        sand = rng.normal(0.0, 3.0, (H, W)).astype(np.float32)
+        specks = (rng.random((H, W)) > 0.965).astype(np.float32) * rng.uniform(-10.0, 12.0, (H, W))
         grid_n = 4
         ts = H // grid_n
         yy, xx = np.mgrid[0:H, 0:W]
@@ -159,80 +161,79 @@ def synthesize_road_texture(mname):
             [ 1.0, -3.5,  4.5, -2.0],
             [-1.5,  2.5, -3.0,  3.5],
         ], dtype=np.float32)[ty, tx]
-        r = 178.0 + slab_shift + grain * 8.0 + sand
-        g = 174.0 + slab_shift + grain * 7.8 + sand
-        b = 166.0 + slab_shift * 0.9 + grain * 7.4 + sand
-        hi = ((lx >= 2) & (lx <= 4)) | ((ly >= 2) & (ly <= 4))
-        sh = ((lx >= ts - 5) & (lx <= ts - 3)) | ((ly >= ts - 5) & (ly <= ts - 3))
-        grout = (lx < 2) | (lx >= ts - 2) | (ly < 2) | (ly >= ts - 2)
-        r = np.where(hi, r + 10.0, np.where(sh, r - 11.0, r))
-        g = np.where(hi, g + 10.0, np.where(sh, g - 11.0, g))
-        b = np.where(hi, b + 9.0,  np.where(sh, b - 10.0, b))
-        r = np.where(grout, 120.0 + sand * 0.6, r)
-        g = np.where(grout, 117.0 + sand * 0.6, g)
-        b = np.where(grout, 110.0 + sand * 0.6, b)
+        r = 178.0 + slab_shift + grain * 8.5 + sand + specks
+        g = 174.0 + slab_shift + grain * 8.2 + sand + specks
+        b = 166.0 + slab_shift * 0.9 + grain * 7.8 + sand + specks
+        hi = ((lx >= 3) & (lx <= 7)) | ((ly >= 3) & (ly <= 7))
+        sh = ((lx >= ts - 8) & (lx <= ts - 4)) | ((ly >= ts - 8) & (ly <= ts - 4))
+        grout = (lx < 3) | (lx >= ts - 3) | (ly < 3) | (ly >= ts - 3)
+        r = np.where(hi, r + 11.0, np.where(sh, r - 12.0, r))
+        g = np.where(hi, g + 11.0, np.where(sh, g - 12.0, g))
+        b = np.where(hi, b + 10.0, np.where(sh, b - 11.0, b))
+        r = np.where(grout, 114.0 + sand * 0.6, r)
+        g = np.where(grout, 111.0 + sand * 0.6, g)
+        b = np.where(grout, 105.0 + sand * 0.6, b)
         rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
         pil_out = Image.fromarray(rgb, mode="RGB")
         pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
-        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+        return _png_or_jpeg(pil_out, is_png=False, quality=86)
 
     if mname == "bord":
-        # Crisp precast granite-concrete kerbstones (jointed every 128px along U)
-        H, W = 128, 512
+        # Crisp precast granite-concrete kerbstones (256x1024 jointed every 256px along U)
+        H, W = 256, 1024
         rng = np.random.default_rng(305)
-        grain = _tileable_fbm(H, W, seed=53, octaves=(6, 12, 24), weights=(0.45, 0.35, 0.20))
-        sand = rng.normal(0.0, 3.2, (H, W)).astype(np.float32)
+        grain = _tileable_fbm(H, W, seed=53, octaves=(6, 12, 24, 48), weights=(0.38, 0.30, 0.20, 0.12))
+        sand = rng.normal(0.0, 3.4, (H, W)).astype(np.float32)
         yy, xx = np.mgrid[0:H, 0:W]
         v = yy / H
-        blk = (xx // 128) % 4
+        blk = (xx // 256) % 4
         bshift = np.array([-3.0, 2.5, -1.0, 3.5], dtype=np.float32)[blk]
-        profile = 10.0 * np.exp(-((v - 0.14) / 0.12) ** 2) - 24.0 * np.clip((v - 0.68) / 0.32, 0.0, 1.0)
-        r = 160.0 + bshift + profile + grain * 8.0 + sand
-        g = 157.0 + bshift + profile + grain * 7.8 + sand
-        b = 150.0 + bshift + profile + grain * 7.2 + sand
-        joint = (xx % 128) < 3
-        r = np.where(joint, 96.0 + sand * 0.5, r)
-        g = np.where(joint, 94.0 + sand * 0.5, g)
-        b = np.where(joint, 88.0 + sand * 0.5, b)
+        profile = 11.0 * np.exp(-((v - 0.14) / 0.12) ** 2) - 26.0 * np.clip((v - 0.68) / 0.32, 0.0, 1.0)
+        r = 160.0 + bshift + profile + grain * 8.5 + sand
+        g = 157.0 + bshift + profile + grain * 8.2 + sand
+        b = 150.0 + bshift + profile + grain * 7.6 + sand
+        joint = (xx % 256) < 5
+        r = np.where(joint, 92.0 + sand * 0.5, r)
+        g = np.where(joint, 90.0 + sand * 0.5, g)
+        b = np.where(joint, 85.0 + sand * 0.5, b)
         rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
         pil_out = Image.fromarray(rgb, mode="RGB")
         pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
-        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+        return _png_or_jpeg(pil_out, is_png=False, quality=86)
 
     if mname == "grass":
-        # Natural olive-emerald grass-blade turf calibrated to match avatar3_3d_ground_data.js (~66,120,52)
-        H, W = 512, 512
+        # Natural olive-emerald grass-blade turf at 1024px calibrated to avatar3_3d_ground_data.js (~66,120,52)
+        H, W = 1024, 1024
         rng = np.random.default_rng(409)
-        macro = _tileable_fbm(H, W, seed=61, octaves=(4, 8, 16), weights=(0.50, 0.32, 0.18))
-        blades = _tileable_fbm(H, W, seed=79, octaves=(32, 64, 128), weights=(0.35, 0.35, 0.30))
+        macro = _tileable_fbm(H, W, seed=61, octaves=(4, 8, 16), weights=(0.48, 0.32, 0.20))
+        blades = _tileable_fbm(H, W, seed=79, octaves=(32, 64, 128, 256), weights=(0.30, 0.28, 0.24, 0.18))
         micro = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
         dry = np.clip(macro * 0.7 + blades * 0.5 - 0.35, 0.0, 1.0)
-        r = 66.0 + macro * 9.0 + blades * 11.0 + micro * 5.0 + dry * 22.0
-        g = 120.0 + macro * 13.0 + blades * 14.0 + micro * 6.5 + dry * 6.0
-        b = 52.0 + macro * 6.0 + blades * 7.0 + micro * 3.5 + dry * 2.0
+        r = 66.0 + macro * 9.0 + blades * 12.0 + micro * 5.2 + dry * 22.0
+        g = 120.0 + macro * 13.0 + blades * 15.0 + micro * 6.8 + dry * 6.0
+        b = 52.0 + macro * 6.0 + blades * 7.5 + micro * 3.6 + dry * 2.0
         rgb = np.stack([r, g, b], axis=-1).clip(0, 255).astype(np.uint8)
         pil_out = Image.fromarray(rgb, mode="RGB")
         pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
-        return _png_or_jpeg(pil_out, is_png=False, quality=88)
+        return _png_or_jpeg(pil_out, is_png=False, quality=85)
 
     if mname == "decal1":
-        # Refined architectural warm-white thermoplastic crosswalk bars with transparent asphalt gaps
-        H, W = 512, 512
+        # Crisp 1024px architectural warm-white thermoplastic crosswalk bars with transparent gaps
+        H, W = 1024, 1024
         rng = np.random.default_rng(512)
-        wear = _tileable_fbm(H, W, seed=91, octaves=(8, 16, 32), weights=(0.45, 0.35, 0.20))
+        wear = _tileable_fbm(H, W, seed=91, octaves=(8, 16, 32, 64), weights=(0.40, 0.30, 0.18, 0.12))
         grit = rng.normal(0.0, 1.0, (H, W)).astype(np.float32)
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         u = xx / W
         v = yy / H
-        # 6 evenly spaced bars matching Russian pack UV layout (0..0.129, 0.168..0.297, ..., 0.84..0.969)
         in_bar = np.zeros((H, W), dtype=bool)
         for bx0 in (0.008, 0.174, 0.340, 0.506, 0.672, 0.838):
             in_bar |= (u >= bx0) & (u <= bx0 + 0.114)
         in_bar &= (v >= 0.02) & (v <= 0.98)
-        alpha = np.where(in_bar, np.clip(236.0 + wear * 18.0 + grit * 9.0, 195.0, 255.0), 0.0).astype(np.uint8)
-        r = np.clip(236.0 + wear * 6.0 + grit * 3.0, 212, 248).astype(np.uint8)
-        g = np.clip(234.0 + wear * 6.0 + grit * 3.0, 210, 246).astype(np.uint8)
-        b = np.clip(228.0 + wear * 6.0 + grit * 3.0, 202, 242).astype(np.uint8)
+        alpha = np.where(in_bar, np.clip(238.0 + wear * 18.0 + grit * 9.0, 198.0, 255.0), 0.0).astype(np.uint8)
+        r = np.clip(238.0 + wear * 6.0 + grit * 3.0, 214, 249).astype(np.uint8)
+        g = np.clip(236.0 + wear * 6.0 + grit * 3.0, 212, 247).astype(np.uint8)
+        b = np.clip(230.0 + wear * 6.0 + grit * 3.0, 204, 244).astype(np.uint8)
         rgba = np.stack([r, g, b, alpha], axis=-1)
         pil_out = Image.fromarray(rgba, mode="RGBA")
         pil_out.save(OUT_SCRATCH / f"swatch_{mname}.png")
@@ -511,7 +512,78 @@ def extract_pack_junction(doc, binary, node_idx, target_width=4.4, cx=0.0, cz=0.
     return prims_out
 
 
+def upgrade_road_textures_only():
+    """Replace the 6 embedded road material textures in-place at 1024px while keeping geometry bit-exact."""
+    road_glb = REPO / "downloaded_roads.glb"
+    doc, binary = load_glb(road_glb)
+    img_bvs = {im["bufferView"] for im in doc.get("images", []) if "bufferView" in im}
+    out_bin = bytearray()
+
+    def append_chunk(raw_b):
+        pad = (-len(out_bin)) % 4
+        if pad:
+            out_bin.extend(b"\x00" * pad)
+        off = len(out_bin)
+        out_bin.extend(raw_b)
+        return off, len(raw_b)
+
+    for bv_idx, bv in enumerate(doc.get("bufferViews", [])):
+        if bv_idx in img_bvs:
+            continue
+        s_off = bv.get("byteOffset", 0)
+        new_off, new_len = append_chunk(binary[s_off:s_off + bv["byteLength"]])
+        bv["byteOffset"] = new_off
+        bv["byteLength"] = new_len
+
+    img_to_mat = {}
+    for mat in doc.get("materials", []):
+        ti = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index")
+        if ti is not None:
+            si = doc["textures"][ti]["source"]
+            img_to_mat[si] = mat.get("name", "")
+
+    upgraded = 0
+    for img_idx, im in enumerate(doc.get("images", [])):
+        bv = doc["bufferViews"][im["bufferView"]]
+        mname = img_to_mat.get(img_idx, "")
+        synth = synthesize_road_texture(mname)
+        if synth is not None:
+            raw_img, mime = synth
+            im["mimeType"] = mime
+            upgraded += 1
+        else:
+            s_off = bv.get("byteOffset", 0)
+            raw_img = binary[s_off:s_off + bv["byteLength"]]
+        new_off, new_len = append_chunk(raw_img)
+        bv["byteOffset"] = new_off
+        bv["byteLength"] = new_len
+
+    if (-len(out_bin)) % 4:
+        out_bin.extend(b"\x00" * ((-len(out_bin)) % 4))
+    doc["buffers"][0]["byteLength"] = len(out_bin)
+    jb = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    if (-len(jb)) % 4:
+        jb += b" " * ((-len(jb)) % 4)
+    glb = (
+        struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(jb) + 8 + len(out_bin))
+        + struct.pack("<II", len(jb), 0x4E4F534A)
+        + jb
+        + struct.pack("<II", len(out_bin), 0x004E4942)
+        + bytes(out_bin)
+    )
+    road_glb.write_bytes(glb)
+    (REPO / "downloaded_roads_data.js").write_text(
+        f"// Sharp straight avenues, smooth curved turnings, footpaths & grass verges (1024px PBR)\nwindow.AVATAR3_ROADS_B64 = '{base64.b64encode(glb).decode('ascii')}';\n",
+        encoding="utf-8",
+    )
+    print(f"Upgraded {road_glb.name}: {upgraded} materials -> 1024px PBR, size={len(glb)/1024:.1f} KB")
+
+
 def main():
+    import sys
+    if "--textures-only" in sys.argv:
+        upgrade_road_textures_only()
+        return
     doc, binary = load_glb(ROADS_PACK)
     mb = MeshBuilder()
 

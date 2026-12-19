@@ -933,7 +933,7 @@
                     rBuf[idx] = rv; rBuf[idx + 1] = rv; rBuf[idx + 2] = rv; rBuf[idx + 3] = 255;
                 }
             }
-            const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+            const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
             const makeDT = buf => {
                 const tex = new THREE.DataTexture(buf, w, h, THREE.RGBAFormat);
                 tex.wrapS = THREE.RepeatWrapping;
@@ -960,7 +960,7 @@
      * true tangent-space normalMap & calibrated roughnessMap pairs).
      */
     function createArchitecturalTextures() {
-        const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+        const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
         const makeTex = (cvs, rx = 1, ry = 1) => {
             const t = new THREE.CanvasTexture(cvs);
             t.wrapS = THREE.RepeatWrapping;
@@ -976,140 +976,142 @@
         };
         const rand = s => { const x = Math.sin(s * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
 
-        // 1. Warm fine architectural limestone/stucco plaster
-        const stCvs = document.createElement('canvas'); stCvs.width = 512; stCvs.height = 512;
+        // 1. Warm fine architectural limestone/stucco plaster (1024px)
+        const stCvs = document.createElement('canvas'); stCvs.width = 1024; stCvs.height = 1024;
         const stCtx = stCvs.getContext('2d');
-        stCtx.fillStyle = '#ddd6c9'; stCtx.fillRect(0, 0, 512, 512);
-        for (let i = 0; i < 6500; i++) {
-            const x = rand(i * 1.31) * 512, y = rand(i * 2.17) * 512;
+        stCtx.fillStyle = '#ddd6c9'; stCtx.fillRect(0, 0, 1024, 1024);
+        for (let i = 0; i < 18000; i++) {
+            const x = rand(i * 1.31) * 1024, y = rand(i * 2.17) * 1024;
             const sz = 1 + (i % 3);
-            const v = i % 2 === 0 ? 255 : 140;
-            stCtx.fillStyle = `rgba(${v},${v - 4},${v - 10},${(0.03 + rand(i * 3.1) * 0.055).toFixed(3)})`;
+            const v = i % 2 === 0 ? 255 : 136;
+            stCtx.fillStyle = `rgba(${v},${v - 4},${v - 10},${(0.03 + rand(i * 3.1) * 0.06).toFixed(3)})`;
             stCtx.fillRect(x, y, sz, sz);
         }
-        stCtx.strokeStyle = 'rgba(130,118,100,0.08)';
-        for (let i = 0; i < 90; i++) {
-            const x = rand(i * 7.3) * 512, y = rand(i * 5.9) * 512;
-            stCtx.beginPath(); stCtx.moveTo(x, y); stCtx.lineTo(x + 28 + rand(i) * 40, y + (rand(i * 4.1) - 0.5) * 14); stCtx.stroke();
+        stCtx.strokeStyle = 'rgba(130,118,100,0.085)';
+        for (let i = 0; i < 220; i++) {
+            const x = rand(i * 7.3) * 1024, y = rand(i * 5.9) * 1024;
+            stCtx.beginPath(); stCtx.moveTo(x, y); stCtx.lineTo(x + 36 + rand(i) * 58, y + (rand(i * 4.1) - 0.5) * 18); stCtx.stroke();
         }
         const stuccoTex = makeTex(stCvs, 2, 1);
 
-        // 2. Luxury coursed sandstone ashlar blocks
-        const asCvs = document.createElement('canvas'); asCvs.width = 512; asCvs.height = 512;
+        // 2. Luxury coursed sandstone ashlar blocks (1024px)
+        const asCvs = document.createElement('canvas'); asCvs.width = 1024; asCvs.height = 1024;
         const asCtx = asCvs.getContext('2d');
-        asCtx.fillStyle = '#7e7363'; asCtx.fillRect(0, 0, 512, 512);
+        asCtx.fillStyle = '#756a5b'; asCtx.fillRect(0, 0, 1024, 1024);
         const aTones = ['#d2c6b0', '#c7ba9f', '#dacfb9', '#bfb198', '#cfc2ab'];
         for (let r = 0; r < 6; r++) {
-            const rh = 512 / 6;
-            const off = (r % 2) * 64;
+            const rh = 1024 / 6;
+            const off = (r % 2) * 128;
             for (let c = -1; c <= 4; c++) {
-                const bx = c * 128 + off, by = r * rh;
+                const bx = c * 256 + off, by = r * rh;
                 asCtx.fillStyle = aTones[(r * 3 + c + 9) % aTones.length];
-                asCtx.fillRect(bx + 3, by + 3, 122, rh - 6);
-                asCtx.fillStyle = 'rgba(255,250,240,0.16)';
-                asCtx.fillRect(bx + 3, by + 3, 122, 4);
-                asCtx.fillStyle = 'rgba(70,58,42,0.16)';
-                asCtx.fillRect(bx + 3, by + rh - 7, 122, 4);
+                asCtx.fillRect(bx + 6, by + 6, 244, rh - 12);
+                asCtx.fillStyle = 'rgba(255,250,240,0.18)';
+                asCtx.fillRect(bx + 6, by + 6, 244, 7);
+                asCtx.fillStyle = 'rgba(70,58,42,0.18)';
+                asCtx.fillRect(bx + 6, by + rh - 13, 244, 7);
             }
         }
-        for (let i = 0; i < 4500; i++) {
-            const x = rand(i * 4.1) * 512, y = rand(i * 6.7) * 512;
-            asCtx.fillStyle = i % 2 ? 'rgba(255,248,235,0.06)' : 'rgba(60,50,38,0.07)';
-            asCtx.fillRect(x, y, 2, 2);
+        for (let i = 0; i < 14000; i++) {
+            const x = rand(i * 4.1) * 1024, y = rand(i * 6.7) * 1024;
+            asCtx.fillStyle = i % 2 ? 'rgba(255,248,235,0.065)' : 'rgba(60,50,38,0.075)';
+            asCtx.fillRect(x, y, 2 + (i % 2), 2);
         }
         const sandstoneAshlarTex = makeTex(asCvs, 3, 1);
 
-        // 3. Flamed charcoal granite
-        const grCvs = document.createElement('canvas'); grCvs.width = 256; grCvs.height = 256;
+        // 3. Flamed charcoal granite (512px)
+        const grCvs = document.createElement('canvas'); grCvs.width = 512; grCvs.height = 512;
         const grCtx = grCvs.getContext('2d');
-        grCtx.fillStyle = '#3c434d'; grCtx.fillRect(0, 0, 256, 256);
+        grCtx.fillStyle = '#3c434d'; grCtx.fillRect(0, 0, 512, 512);
         const gSpeck = ['#252a31', '#545d68', '#68717c', '#1e2228', '#838b96'];
-        for (let i = 0; i < 4500; i++) {
+        for (let i = 0; i < 14000; i++) {
             grCtx.fillStyle = gSpeck[i % gSpeck.length];
-            const sz = (i % 5 === 0) ? 2 : 1;
-            grCtx.fillRect(rand(i * 1.7) * 256, rand(i * 2.9) * 256, sz, sz);
+            const sz = (i % 5 === 0) ? 3 : 2;
+            grCtx.fillRect(rand(i * 1.7) * 512, rand(i * 2.9) * 512, sz, sz);
         }
         const graniteTex = makeTex(grCvs, 3, 1);
 
-        // 4. Oiled natural teak deck planks
-        const tmCvs = document.createElement('canvas'); tmCvs.width = 512; tmCvs.height = 512;
+        // 4. Oiled natural teak deck planks (1024px)
+        const tmCvs = document.createElement('canvas'); tmCvs.width = 1024; tmCvs.height = 1024;
         const tmCtx = tmCvs.getContext('2d');
         const pTones = ['#8f5f32', '#82542b', '#9a6839', '#7b4f28', '#8b5c30'];
         for (let p = 0; p < 8; p++) {
-            const py = p * 64;
+            const py = p * 128;
             tmCtx.fillStyle = pTones[p % pTones.length];
-            tmCtx.fillRect(0, py, 512, 62);
+            tmCtx.fillRect(0, py, 1024, 124);
             tmCtx.fillStyle = '#3b2412';
-            tmCtx.fillRect(0, py + 62, 512, 2);
-            for (let g = 0; g < 18; g++) {
-                tmCtx.fillStyle = g % 2 ? 'rgba(55,30,10,0.14)' : 'rgba(215,165,105,0.10)';
-                tmCtx.fillRect(0, py + rand(p * 31 + g) * 58, 512, 1.5);
+            tmCtx.fillRect(0, py + 124, 1024, 4);
+            for (let g = 0; g < 36; g++) {
+                tmCtx.fillStyle = g % 2 ? 'rgba(55,30,10,0.14)' : 'rgba(215,165,105,0.11)';
+                tmCtx.fillRect(0, py + rand(p * 31 + g) * 116, 1024, 2 + (g % 2));
             }
+            tmCtx.fillStyle = 'rgba(255,220,175,0.12)';
+            tmCtx.fillRect(0, py + 2, 1024, 3);
         }
         const timberTex = makeTex(tmCvs, 1, 1);
 
-        // 5. Fine sunlit quartz playground sand
-        const snCvs = document.createElement('canvas'); snCvs.width = 256; snCvs.height = 256;
+        // 5. Fine sunlit quartz playground sand (512px)
+        const snCvs = document.createElement('canvas'); snCvs.width = 512; snCvs.height = 512;
         const snCtx = snCvs.getContext('2d');
-        snCtx.fillStyle = '#e5cb8d'; snCtx.fillRect(0, 0, 256, 256);
-        for (let y = 0; y < 256; y += 6) {
-            snCtx.fillStyle = (y / 6) % 2 ? 'rgba(255,248,220,0.16)' : 'rgba(175,138,76,0.12)';
-            snCtx.fillRect(0, y, 256, 3);
+        snCtx.fillStyle = '#e5cb8d'; snCtx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 10) {
+            snCtx.fillStyle = (y / 10) % 2 ? 'rgba(255,248,220,0.18)' : 'rgba(175,138,76,0.14)';
+            snCtx.fillRect(0, y, 512, 5);
         }
-        for (let i = 0; i < 3600; i++) {
+        for (let i = 0; i < 11000; i++) {
             snCtx.fillStyle = i % 3 === 0 ? '#f6e7bf' : (i % 3 === 1 ? '#c8a862' : '#d8ba76');
-            snCtx.fillRect(rand(i * 3.7) * 256, rand(i * 5.3) * 256, 2, 2);
+            snCtx.fillRect(rand(i * 3.7) * 512, rand(i * 5.3) * 512, 2, 2);
         }
         const sandTex = makeTex(snCvs, 2, 2);
 
-        // 6. Dense botanical foliage cluster texture
-        const foCvs = document.createElement('canvas'); foCvs.width = 256; foCvs.height = 256;
+        // 6. Dense botanical foliage cluster texture (512px)
+        const foCvs = document.createElement('canvas'); foCvs.width = 512; foCvs.height = 512;
         const foCtx = foCvs.getContext('2d');
-        foCtx.fillStyle = '#8aa384'; foCtx.fillRect(0, 0, 256, 256);
-        for (let i = 0; i < 1400; i++) {
-            const fx = rand(i * 2.3) * 256, fy = rand(i * 4.9) * 256;
-            const rr = 3 + rand(i * 1.1) * 6;
-            const sh = Math.round(92 + rand(i * 7.7) * 115);
-            foCtx.fillStyle = `rgb(${Math.round(sh * 0.80)},${Math.min(255, sh + 18)},${Math.round(sh * 0.72)})`;
+        foCtx.fillStyle = '#7e9978'; foCtx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 4200; i++) {
+            const fx = rand(i * 2.3) * 512, fy = rand(i * 4.9) * 512;
+            const rr = 3.5 + rand(i * 1.1) * 8;
+            const sh = Math.round(88 + rand(i * 7.7) * 120);
+            foCtx.fillStyle = `rgb(${Math.round(sh * 0.78)},${Math.min(255, sh + 18)},${Math.round(sh * 0.70)})`;
             foCtx.beginPath(); foCtx.arc(fx, fy, rr, 0, Math.PI * 2); foCtx.fill();
         }
         const foliageTex = makeTex(foCvs, 2, 2);
 
-        // 7. Rich dark pine bark-chip mulch texture
-        const muCvs = document.createElement('canvas'); muCvs.width = 256; muCvs.height = 256;
+        // 7. Rich dark pine bark-chip mulch texture (512px)
+        const muCvs = document.createElement('canvas'); muCvs.width = 512; muCvs.height = 512;
         const muCtx = muCvs.getContext('2d');
-        muCtx.fillStyle = '#3b2b1e'; muCtx.fillRect(0, 0, 256, 256);
+        muCtx.fillStyle = '#36261a'; muCtx.fillRect(0, 0, 512, 512);
         const mCols = ['#563e2a', '#483322', '#644933', '#2e2016', '#5e4229'];
-        for (let i = 0; i < 950; i++) {
+        for (let i = 0; i < 2800; i++) {
             muCtx.save();
-            muCtx.translate(rand(i * 2.1) * 256, rand(i * 3.3) * 256);
+            muCtx.translate(rand(i * 2.1) * 512, rand(i * 3.3) * 512);
             muCtx.rotate(rand(i * 5.7) * Math.PI);
             muCtx.fillStyle = mCols[i % mCols.length];
-            muCtx.fillRect(-5, -2, 10 + rand(i) * 5, 4);
+            muCtx.fillRect(-7, -3, 14 + rand(i) * 8, 6);
             muCtx.restore();
         }
         const mulchTex = makeTex(muCvs, 2, 2);
 
-        // 8. Weathered mottled river-granite boulder texture
-        const boCvs = document.createElement('canvas'); boCvs.width = 256; boCvs.height = 256;
+        // 8. Weathered mottled river-granite boulder texture (512px)
+        const boCvs = document.createElement('canvas'); boCvs.width = 512; boCvs.height = 512;
         const boCtx = boCvs.getContext('2d');
-        boCtx.fillStyle = '#757774'; boCtx.fillRect(0, 0, 256, 256);
-        for (let i = 0; i < 1200; i++) {
-            const v = Math.round(78 + rand(i * 6.1) * 85);
-            boCtx.fillStyle = `rgba(${v},${v + 2},${v - 2},0.35)`;
-            const rr = 2 + rand(i * 1.9) * 9;
-            boCtx.beginPath(); boCtx.arc(rand(i * 3.1) * 256, rand(i * 4.7) * 256, rr, 0, Math.PI * 2); boCtx.fill();
+        boCtx.fillStyle = '#757774'; boCtx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 3600; i++) {
+            const v = Math.round(74 + rand(i * 6.1) * 92);
+            boCtx.fillStyle = `rgba(${v},${v + 2},${v - 2},0.34)`;
+            const rr = 3 + rand(i * 1.9) * 14;
+            boCtx.beginPath(); boCtx.arc(rand(i * 3.1) * 512, rand(i * 4.7) * 512, rr, 0, Math.PI * 2); boCtx.fill();
         }
         const boulderTex = makeTex(boCvs, 1, 1);
 
-        const stPBR = derivePBRMaps(stCvs, { maxSize: 512, normalStrength: 2.6, minRough: 0.62, maxRough: 0.94, repeat: stuccoTex.repeat });
-        const asPBR = derivePBRMaps(asCvs, { maxSize: 512, normalStrength: 3.4, minRough: 0.60, maxRough: 0.96, repeat: sandstoneAshlarTex.repeat });
-        const grPBR = derivePBRMaps(grCvs, { maxSize: 256, normalStrength: 2.2, minRough: 0.44, maxRough: 0.88, repeat: graniteTex.repeat });
-        const tmPBR = derivePBRMaps(tmCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.46, maxRough: 0.92, repeat: timberTex.repeat });
-        const snPBR = derivePBRMaps(snCvs, { maxSize: 256, normalStrength: 2.0, minRough: 0.82, maxRough: 0.98, repeat: sandTex.repeat });
-        const foPBR = derivePBRMaps(foCvs, { maxSize: 256, normalStrength: 2.8, minRough: 0.72, maxRough: 0.96, repeat: foliageTex.repeat });
-        const muPBR = derivePBRMaps(muCvs, { maxSize: 256, normalStrength: 3.2, minRough: 0.84, maxRough: 0.98, repeat: mulchTex.repeat });
-        const boPBR = derivePBRMaps(boCvs, { maxSize: 256, normalStrength: 3.4, minRough: 0.64, maxRough: 0.96, repeat: boulderTex.repeat });
+        const stPBR = derivePBRMaps(stCvs, { maxSize: 512, normalStrength: 2.8, minRough: 0.60, maxRough: 0.94, repeat: stuccoTex.repeat });
+        const asPBR = derivePBRMaps(asCvs, { maxSize: 512, normalStrength: 3.6, minRough: 0.58, maxRough: 0.96, repeat: sandstoneAshlarTex.repeat });
+        const grPBR = derivePBRMaps(grCvs, { maxSize: 512, normalStrength: 2.5, minRough: 0.40, maxRough: 0.86, repeat: graniteTex.repeat });
+        const tmPBR = derivePBRMaps(tmCvs, { maxSize: 512, normalStrength: 3.2, minRough: 0.42, maxRough: 0.90, repeat: timberTex.repeat });
+        const snPBR = derivePBRMaps(snCvs, { maxSize: 512, normalStrength: 2.3, minRough: 0.82, maxRough: 0.98, repeat: sandTex.repeat });
+        const foPBR = derivePBRMaps(foCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.70, maxRough: 0.96, repeat: foliageTex.repeat });
+        const muPBR = derivePBRMaps(muCvs, { maxSize: 512, normalStrength: 3.4, minRough: 0.84, maxRough: 0.98, repeat: mulchTex.repeat });
+        const boPBR = derivePBRMaps(boCvs, { maxSize: 512, normalStrength: 3.6, minRough: 0.62, maxRough: 0.96, repeat: boulderTex.repeat });
 
         return {
             stuccoTex, stuccoNormal: stPBR.normalMap, stuccoRough: stPBR.roughnessMap,
@@ -1404,12 +1406,12 @@
                         mat.polygonOffsetFactor = -4;
                         mat.polygonOffsetUnits = -8;
                         mat.color.setHex(0xffffff);
-                        mat.roughness = 0.62;
+                        mat.roughness = 0.58;
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.28;
+                        mat.envMapIntensity = 0.30;
                         if (mat.map && mat.map.image) {
-                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 1.4, minRough: 0.56, maxRough: 0.82 });
-                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.35, 0.35); }
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 1.6, minRough: 0.54, maxRough: 0.82 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.45, 0.45); }
                         }
                     } else if (mat.name === 'grass') {
                         mat.polygonOffsetFactor = -3;
@@ -1417,10 +1419,10 @@
                         mat.color.setHex(0xbac4b4);
                         if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.14;
+                        mat.envMapIntensity = 0.16;
                         if (mat.map && mat.map.image) {
-                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.84, maxRough: 0.98 });
-                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.90, 0.90); }
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 2.9, minRough: 0.82, maxRough: 0.98 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(1.0, 1.0); }
                             if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
                         }
                     } else if (mat.name === 'material') {
@@ -1428,10 +1430,10 @@
                         mat.polygonOffsetUnits = -6;
                         mat.color.setHex(0xffffff);
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.30;
+                        mat.envMapIntensity = 0.34;
                         if (mat.map && mat.map.image) {
-                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.8, minRough: 0.64, maxRough: 0.95 });
-                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.90, 0.90); }
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 3.1, minRough: 0.60, maxRough: 0.95 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(1.05, 1.05); }
                             if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
                         }
                     } else if (mat.name === 'bord') {
@@ -1439,21 +1441,21 @@
                         mat.polygonOffsetUnits = -4;
                         mat.color.setHex(0xffffff);
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.30;
+                        mat.envMapIntensity = 0.34;
                         if (mat.map && mat.map.image) {
-                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.62, maxRough: 0.94 });
-                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 2.9, minRough: 0.58, maxRough: 0.94 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(1.05, 1.05); }
                             if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
                         }
                     } else if (mat.name === 'RoadClear') {
                         mat.polygonOffsetFactor = -2;
                         mat.polygonOffsetUnits = -4;
                         mat.color.setHex(0xffffff);
-                        mat.metalness = 0.05;
-                        mat.envMapIntensity = 0.65;
+                        mat.metalness = 0.06;
+                        mat.envMapIntensity = 0.72;
                         if (mat.map && mat.map.image) {
-                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.48, maxRough: 0.90 });
-                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 3.0, minRough: 0.44, maxRough: 0.90 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(1.05, 1.05); }
                             if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
                         }
                     } else {
@@ -1461,11 +1463,11 @@
                         mat.polygonOffsetUnits = -2;
                         if (mat.name === 'Road') {
                             mat.color.setHex(0xffffff);
-                            mat.metalness = 0.05;
-                            mat.envMapIntensity = 0.65;
+                            mat.metalness = 0.06;
+                            mat.envMapIntensity = 0.72;
                             if (mat.map && mat.map.image) {
-                                const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.48, maxRough: 0.90 });
-                                if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                                const pbr = derivePBRMaps(mat.map.image, { maxSize: 512, normalStrength: 3.0, minRough: 0.44, maxRough: 0.90 });
+                                if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(1.05, 1.05); }
                                 if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
                             }
                         }
@@ -1476,7 +1478,7 @@
                         mat.map.minFilter = THREE.LinearMipmapLinearFilter;
                         mat.map.magFilter = THREE.LinearFilter;
                         mat.map.generateMipmaps = true;
-                        mat.map.anisotropy = Math.min(8, maxAniso);
+                        mat.map.anisotropy = Math.min(16, maxAniso);
                         mat.map.needsUpdate = true;
                     }
                 });
@@ -1613,7 +1615,8 @@
             const detail = getPlotDetails(plotNo);
             let uxOut = 0, uzOut = 0, distCenter = Infinity, halfRoad = ROAD_HALF, width = 1.68;
 
-            if (nPlot >= 1 && nPlot <= 6) {
+            if (nPlot === 6) return; // Plot 6 Clubhouse has its own bespoke charcoal paver entrance walkway
+            if (nPlot >= 1 && nPlot <= 5) {
                 const proj = (px - 44.0) * ux + (pz - 18.01) * uz;
                 const cx = 44.0 + proj * ux;
                 const cz = 18.01 + proj * uz;
@@ -1623,7 +1626,7 @@
                 uxOut = dx / distCenter;
                 uzOut = dz / distCenter;
                 halfRoad = DIAG_HALF;
-                width = nPlot === 1 ? 1.72 : 1.48;
+                width = nPlot === 1 ? 1.72 : (nPlot === 6 ? 2.40 : 1.48);
             } else {
                 const yaw = roadFacingYaw(grp, detail);
                 const dirX = Math.sin(yaw);
@@ -1723,111 +1726,118 @@
     }
 
     function createParkTextures() {
-        // 1. Natural travertine/sandstone interlocking ashlar paver texture with mineral grain
+        const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
+        // 1. Natural travertine/sandstone interlocking ashlar paver texture with mineral grain (1024px)
         const paverCvs = document.createElement('canvas');
-        paverCvs.width = 512; paverCvs.height = 512;
+        paverCvs.width = 1024; paverCvs.height = 1024;
         const pctx = paverCvs.getContext('2d');
         pctx.fillStyle = '#8b8374';
-        pctx.fillRect(0, 0, 512, 512);
+        pctx.fillRect(0, 0, 1024, 1024);
         const tones = ['#d7cdbb', '#cdc1ad', '#ddd5c5', '#c5b8a3', '#d2c6b3'];
-        const rows = 8, rh = 512 / rows;
+        const rows = 8, rh = 1024 / rows;
         for (let r = 0; r < rows; r++) {
-            const cols = 4, cw = 512 / cols;
+            const cols = 4, cw = 1024 / cols;
             const offset = (r % 2) * (cw / 2);
             for (let c = -1; c <= cols; c++) {
                 const x = c * cw + offset;
                 const y = r * rh;
                 pctx.fillStyle = tones[(r * 5 + c + 8) % tones.length];
-                pctx.fillRect(x + 3, y + 3, cw - 6, rh - 6);
-                pctx.fillStyle = 'rgba(255,250,240,0.22)';
-                pctx.fillRect(x + 3, y + 3, cw - 6, 3);
-                pctx.fillRect(x + 3, y + 3, 3, rh - 6);
-                pctx.fillStyle = 'rgba(72,60,44,0.18)';
-                pctx.fillRect(x + 3, y + rh - 6, cw - 6, 3);
-                pctx.fillRect(x + cw - 6, y + 3, 3, rh - 6);
+                pctx.fillRect(x + 6, y + 6, cw - 12, rh - 12);
+                pctx.fillStyle = 'rgba(255,250,240,0.24)';
+                pctx.fillRect(x + 6, y + 6, cw - 12, 6);
+                pctx.fillRect(x + 6, y + 6, 6, rh - 12);
+                pctx.fillStyle = 'rgba(72,60,44,0.20)';
+                pctx.fillRect(x + 6, y + rh - 12, cw - 12, 6);
+                pctx.fillRect(x + cw - 12, y + 6, 6, rh - 12);
             }
         }
-        for (let i = 0; i < 4200; i++) {
-            const px = (i * 73 + (i % 13) * 29) % 512;
-            const py = (i * 151 + (i % 17) * 19) % 512;
-            pctx.fillStyle = i % 2 ? 'rgba(255,248,236,0.09)' : 'rgba(65,54,38,0.08)';
-            pctx.fillRect(px, py, 2, 2);
+        for (let i = 0; i < 14000; i++) {
+            const px = (i * 131 + (i % 13) * 53) % 1024;
+            const py = (i * 251 + (i % 17) * 37) % 1024;
+            pctx.fillStyle = i % 2 ? 'rgba(255,248,236,0.10)' : 'rgba(65,54,38,0.09)';
+            pctx.fillRect(px, py, 2 + (i % 2), 2);
         }
         const paverTex = new THREE.CanvasTexture(paverCvs);
         paverTex.wrapS = THREE.RepeatWrapping;
         paverTex.wrapT = THREE.RepeatWrapping;
         paverTex.repeat.set(2, 2);
+        paverTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) paverTex.encoding = THREE.sRGBEncoding;
 
-        // 2. EPDM speckled playground safety rubber texture
+        // 2. EPDM speckled playground safety rubber texture (512px)
         const epdmCvs = document.createElement('canvas');
-        epdmCvs.width = 256; epdmCvs.height = 256;
+        epdmCvs.width = 512; epdmCvs.height = 512;
         const ectx = epdmCvs.getContext('2d');
         ectx.fillStyle = '#c8734d';
-        ectx.fillRect(0, 0, 256, 256);
-        const flecks = ['#a85536', '#e09a72', '#f1d3b5', '#8c3f28', '#d97706'];
-        for (let i = 0; i < 900; i++) {
-            const fx = (i * 73 + (i % 7) * 19) % 256;
-            const fy = (i * 137 + (i % 11) * 13) % 256;
+        ectx.fillRect(0, 0, 512, 512);
+        const flecks = ['#a85536', '#e09a72', '#f1d3b5', '#8c3f28', '#d97706', '#7c2d12'];
+        for (let i = 0; i < 4800; i++) {
+            const fx = (i * 137 + (i % 7) * 31) % 512;
+            const fy = (i * 257 + (i % 11) * 23) % 512;
             ectx.fillStyle = flecks[i % flecks.length];
-            ectx.fillRect(fx, fy, (i % 3 === 0) ? 3 : 2, (i % 2 === 0) ? 3 : 2);
+            ectx.fillRect(fx, fy, (i % 3 === 0) ? 4 : 2, (i % 2 === 0) ? 4 : 2);
         }
         const epdmTex = new THREE.CanvasTexture(epdmCvs);
         epdmTex.wrapS = THREE.RepeatWrapping;
         epdmTex.wrapT = THREE.RepeatWrapping;
         epdmTex.repeat.set(2, 2);
+        epdmTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) epdmTex.encoding = THREE.sRGBEncoding;
 
-        // 3. Natural rippled deep teal-cerulean pond water texture with subtle caustics
+        // 3. Natural rippled deep teal-cerulean pond water texture with subtle caustics (512px)
         const pondCvs = document.createElement('canvas');
-        pondCvs.width = 256; pondCvs.height = 256;
+        pondCvs.width = 512; pondCvs.height = 512;
         const wctx = pondCvs.getContext('2d');
-        const pg = wctx.createRadialGradient(128, 128, 12, 128, 128, 128);
+        const pg = wctx.createRadialGradient(256, 256, 24, 256, 256, 256);
         pg.addColorStop(0.0, '#074e6c');
         pg.addColorStop(0.42, '#0a6c8e');
         pg.addColorStop(0.76, '#148aa8');
         pg.addColorStop(0.94, '#24a2b8');
         pg.addColorStop(1.0, '#0f5e5b');
         wctx.fillStyle = pg;
-        wctx.fillRect(0, 0, 256, 256);
-        wctx.strokeStyle = 'rgba(210,248,255,0.18)';
-        for (let i = 0; i < 24; i++) {
+        wctx.fillRect(0, 0, 512, 512);
+        wctx.strokeStyle = 'rgba(210,248,255,0.20)';
+        for (let i = 0; i < 42; i++) {
             const ang = i * 2.399;
-            const r = 18 + (i * 4.4);
-            wctx.lineWidth = (i % 3 === 0) ? 2.2 : 1.2;
+            const r = 24 + (i * 5.2);
+            wctx.lineWidth = (i % 3 === 0) ? 3.2 : 1.8;
             wctx.beginPath();
-            wctx.arc(128 + Math.cos(ang) * 4, 128 + Math.sin(ang) * 4, Math.min(118, r), ang, ang + 1.35);
+            wctx.arc(256 + Math.cos(ang) * 8, 256 + Math.sin(ang) * 8, Math.min(238, r), ang, ang + 1.35);
             wctx.stroke();
         }
         const pondTex = new THREE.CanvasTexture(pondCvs);
+        pondTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) pondTex.encoding = THREE.sRGBEncoding;
 
-        // 4. Terracotta shingle roof texture for gazebos & play canopies
+        // 4. Terracotta shingle roof texture for gazebos & play canopies (1024px)
         const roofCvs = document.createElement('canvas');
-        roofCvs.width = 256; roofCvs.height = 256;
+        roofCvs.width = 1024; roofCvs.height = 1024;
         const rctx = roofCvs.getContext('2d');
         rctx.fillStyle = '#9a3412';
-        rctx.fillRect(0, 0, 256, 256);
-        for (let y = 0; y < 256; y += 24) {
-            rctx.fillStyle = (y / 24) % 2 === 0 ? '#b4451f' : '#a13815';
-            rctx.fillRect(0, y, 256, 20);
-            rctx.fillStyle = 'rgba(55,18,6,0.38)';
-            rctx.fillRect(0, y + 20, 256, 4);
-            for (let x = ((y / 24) % 2) * 16; x < 256; x += 32) {
-                rctx.fillStyle = 'rgba(55,18,6,0.25)';
-                rctx.fillRect(x, y, 2, 20);
+        rctx.fillRect(0, 0, 1024, 1024);
+        for (let y = 0; y < 1024; y += 64) {
+            rctx.fillStyle = (y / 64) % 2 === 0 ? '#b4451f' : '#a13815';
+            rctx.fillRect(0, y, 1024, 54);
+            rctx.fillStyle = 'rgba(55,18,6,0.42)';
+            rctx.fillRect(0, y + 54, 1024, 10);
+            rctx.fillStyle = 'rgba(255,210,175,0.14)';
+            rctx.fillRect(0, y + 2, 1024, 4);
+            for (let x = ((y / 64) % 2) * 48; x < 1024; x += 96) {
+                rctx.fillStyle = 'rgba(55,18,6,0.30)';
+                rctx.fillRect(x, y, 5, 54);
             }
         }
         const roofTex = new THREE.CanvasTexture(roofCvs);
         roofTex.wrapS = THREE.RepeatWrapping;
         roofTex.wrapT = THREE.RepeatWrapping;
         roofTex.repeat.set(3, 2);
+        roofTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) roofTex.encoding = THREE.sRGBEncoding;
 
-        const paverPBR = derivePBRMaps(paverCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.56, maxRough: 0.94, repeat: paverTex.repeat });
-        const epdmPBR = derivePBRMaps(epdmCvs, { maxSize: 256, normalStrength: 2.0, minRough: 0.80, maxRough: 0.96, repeat: epdmTex.repeat });
-        const pondPBR = derivePBRMaps(pondCvs, { maxSize: 256, normalStrength: 1.8, minRough: 0.05, maxRough: 0.14 });
-        const roofPBR = derivePBRMaps(roofCvs, { maxSize: 256, normalStrength: 3.2, minRough: 0.56, maxRough: 0.92, repeat: roofTex.repeat });
+        const paverPBR = derivePBRMaps(paverCvs, { maxSize: 512, normalStrength: 3.3, minRough: 0.52, maxRough: 0.94, repeat: paverTex.repeat });
+        const epdmPBR = derivePBRMaps(epdmCvs, { maxSize: 512, normalStrength: 2.4, minRough: 0.78, maxRough: 0.96, repeat: epdmTex.repeat });
+        const pondPBR = derivePBRMaps(pondCvs, { maxSize: 512, normalStrength: 2.2, minRough: 0.04, maxRough: 0.12 });
+        const roofPBR = derivePBRMaps(roofCvs, { maxSize: 512, normalStrength: 3.5, minRough: 0.54, maxRough: 0.92, repeat: roofTex.repeat });
 
         return {
             paverTex, paverNormal: paverPBR.normalMap, paverRough: paverPBR.roughnessMap,
@@ -1850,7 +1860,7 @@
 
         const { paverTex, paverNormal, paverRough, epdmTex, epdmNormal, epdmRough, pondTex, pondNormal } = getParkTextures();
         const { timberTex, timberNormal, timberRough, graniteTex, graniteNormal, graniteRough, stuccoTex, stuccoNormal, stuccoRough } = getArchitecturalTextures();
-        const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+        const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
         paverTex.anisotropy = maxAniso;
         epdmTex.anisotropy = maxAniso;
 
@@ -2300,10 +2310,22 @@
 
         const { roofTex, roofNormal, roofRough } = getParkTextures();
         const { timberTex, timberNormal, timberRough, stuccoTex, stuccoNormal, stuccoRough, sandTex, sandNormal, sandRough } = getArchitecturalTextures();
-        const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.36, metalness: 0.68, envMapIntensity: 0.75 });
-        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38, envMapIntensity: 0.42 });
-        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, envMapIntensity: 0.42 });
-        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.28, envMapIntensity: 0.48 });
+        const poleMat = new THREE.MeshStandardMaterial({
+            color: 0x2a3342, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.18, 0.18),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.34, metalness: 0.72, envMapIntensity: 0.85
+        });
+        const redMat = new THREE.MeshStandardMaterial({
+            color: 0xdc2626, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.22, 0.22),
+            roughness: 0.34, metalness: 0.18, envMapIntensity: 0.52
+        });
+        const yellowMat = new THREE.MeshStandardMaterial({
+            color: 0xeab308, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.22, 0.22),
+            roughness: 0.34, metalness: 0.18, envMapIntensity: 0.52
+        });
+        const blueMat = new THREE.MeshStandardMaterial({
+            color: 0x2563eb, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.16, 0.16),
+            roughness: 0.26, metalness: 0.08, envMapIntensity: 0.56
+        });
         const woodMat = new THREE.MeshStandardMaterial({
             map: timberTex, normalMap: timberNormal, normalScale: new THREE.Vector2(0.85, 0.85),
             roughnessMap: timberRough, roughness: timberRough ? 1.0 : 0.76,
@@ -2421,8 +2443,16 @@
 
         function addSandbox(x, z, yaw) {
             const g = new THREE.Group();
-            const cedarMat = new THREE.MeshStandardMaterial({ map: timberTex, bumpMap: timberTex, bumpScale: 0.025, color: 0xc29268, roughness: 0.80, envMapIntensity: 0.24 });
-            const goldenSandMat = new THREE.MeshStandardMaterial({ map: sandTex, bumpMap: sandTex, bumpScale: 0.02, color: 0xffffff, roughness: 0.94, envMapIntensity: 0.16 });
+            const cedarMat = new THREE.MeshStandardMaterial({
+                map: timberTex, normalMap: timberNormal, normalScale: new THREE.Vector2(1.05, 1.05),
+                roughnessMap: timberRough, roughness: timberRough ? 1.0 : 0.80,
+                color: 0xc29268, envMapIntensity: 0.28
+            });
+            const goldenSandMat = new THREE.MeshStandardMaterial({
+                map: sandTex, normalMap: sandNormal, normalScale: new THREE.Vector2(0.95, 0.95),
+                roughnessMap: sandRough, roughness: sandRough ? 1.0 : 0.94,
+                color: 0xffffff, envMapIntensity: 0.18
+            });
             const rim = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.30, 1.92), cedarMat);
             rim.position.y = 0.22;
             g.add(rim);
@@ -3287,6 +3317,834 @@
         if (renderer) renderer.shadowMap.needsUpdate = true;
     }
 
+    const isClubhousePlot = plotNo => String(plotNo).trim() === '6';
+
+    /**
+     * Synthesize high-detail PBR texture library for the 1:1 Avatar 3 Clubhouse on Plot No. 6
+     * matching the supplied architectural elevation render.
+     */
+    function createClubhouseTextures() {
+        const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
+        const rand = s => { const x = Math.sin(s * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+        const wrapTex = (cvs, rx = 1, ry = 1) => {
+            const t = new THREE.CanvasTexture(cvs);
+            t.wrapS = THREE.RepeatWrapping;
+            t.wrapT = THREE.RepeatWrapping;
+            t.repeat.set(rx, ry);
+            t.anisotropy = maxAniso;
+            t.minFilter = THREE.LinearMipmapLinearFilter;
+            t.magFilter = THREE.LinearFilter;
+            t.generateMipmaps = true;
+            if (THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
+            t.needsUpdate = true;
+            return t;
+        };
+
+        // 1. Stacked natural split-face ledgestone (Ground Left Wing)
+        const lsCvs = document.createElement('canvas'); lsCvs.width = 512; lsCvs.height = 512;
+        const lctx = lsCvs.getContext('2d');
+        lctx.fillStyle = '#4e4235'; lctx.fillRect(0, 0, 512, 512);
+        const lsTones = ['#b9a48a', '#9c866c', '#cbb79e', '#8c775d', '#a9957b', '#d4c3aa'];
+        let ly = 0;
+        for (let row = 0; ly < 512; row++) {
+            const rh = 18 + Math.round(rand(row * 7.1) * 18);
+            let lx = -Math.round(rand(row * 3.9) * 44);
+            for (let col = 0; lx < 512; col++) {
+                const cw = 48 + Math.round(rand(row * 31 + col * 11.7) * 68);
+                lctx.fillStyle = lsTones[(row * 5 + col * 3) % lsTones.length];
+                lctx.fillRect(lx + 2, ly + 2, cw - 3, rh - 3);
+                lctx.fillStyle = 'rgba(255,248,236,0.22)';
+                lctx.fillRect(lx + 2, ly + 2, cw - 3, 2.5);
+                lctx.fillStyle = 'rgba(42,32,22,0.30)';
+                lctx.fillRect(lx + 2, ly + rh - 4, cw - 3, 2.5);
+                lx += cw;
+            }
+            ly += rh;
+        }
+        for (let i = 0; i < 4500; i++) {
+            lctx.fillStyle = i % 2 ? 'rgba(255,245,230,0.08)' : 'rgba(45,35,24,0.09)';
+            lctx.fillRect(rand(i * 2.1) * 512, rand(i * 4.3) * 512, 2, 2);
+        }
+        const ledgeTex = wrapTex(lsCvs, 1.4, 1.2);
+        const ledgePBR = derivePBRMaps(lsCvs, { maxSize: 512, normalStrength: 3.8, minRough: 0.64, maxRough: 0.96, repeat: ledgeTex.repeat });
+
+        // 2. Polished grey-taupe veined Emperador marble (Ground Right Entrance Bay)
+        const mbCvs = document.createElement('canvas'); mbCvs.width = 512; mbCvs.height = 512;
+        const mctx = mbCvs.getContext('2d');
+        const mg = mctx.createLinearGradient(0, 0, 512, 512);
+        mg.addColorStop(0.0, '#857d76'); mg.addColorStop(0.45, '#736c66'); mg.addColorStop(0.8, '#8d847c'); mg.addColorStop(1.0, '#6a635d');
+        mctx.fillStyle = mg; mctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 160; i++) {
+            const cx = rand(i * 5.3) * 512, cy = rand(i * 9.7) * 512, r = 20 + rand(i * 1.9) * 54;
+            mctx.fillStyle = i % 2 ? 'rgba(182,175,168,0.06)' : 'rgba(62,56,50,0.08)';
+            mctx.beginPath(); mctx.arc(cx, cy, r, 0, Math.PI * 2); mctx.fill();
+        }
+        for (let v = 0; v < 26; v++) {
+            mctx.strokeStyle = v % 3 === 0 ? 'rgba(242,238,232,0.52)' : 'rgba(218,210,198,0.28)';
+            mctx.lineWidth = v % 4 === 0 ? 2.6 : 1.3;
+            mctx.beginPath();
+            let vx = rand(v * 11.3) * 512, vy = rand(v * 17.7) * 512;
+            mctx.moveTo(vx, vy);
+            for (let s = 0; s < 10; s++) {
+                vx += (rand(v * 23 + s * 3.1) - 0.35) * 68;
+                vy += (rand(v * 19 + s * 7.3) - 0.25) * 64;
+                mctx.lineTo(vx, vy);
+            }
+            mctx.stroke();
+        }
+        const marbleTex = wrapTex(mbCvs, 1, 1);
+        const marblePBR = derivePBRMaps(mbCvs, { maxSize: 512, normalStrength: 1.4, minRough: 0.16, maxRough: 0.38, repeat: marbleTex.repeat });
+
+        // 3. Carved grand double teak entrance door (concentric medallion + brass twin handles)
+        const drCvs = document.createElement('canvas'); drCvs.width = 512; drCvs.height = 512;
+        const dctx = drCvs.getContext('2d');
+        dctx.fillStyle = '#5c2c12'; dctx.fillRect(0, 0, 512, 512);
+        [0, 256].forEach(ox => {
+            const dg = dctx.createLinearGradient(ox, 0, ox + 256, 0);
+            dg.addColorStop(0.0, '#7c3f1a'); dg.addColorStop(0.5, '#9d5324'); dg.addColorStop(1.0, '#733816');
+            dctx.fillStyle = dg; dctx.fillRect(ox + 10, 12, 236, 488);
+            for (let g = 0; g < 60; g++) {
+                dctx.fillStyle = g % 2 ? 'rgba(55,22,8,0.14)' : 'rgba(215,140,80,0.10)';
+                dctx.fillRect(ox + 14 + (g * 3.8), 12, 2, 488);
+            }
+            dctx.strokeStyle = '#47200c'; dctx.lineWidth = 6;
+            dctx.strokeRect(ox + 34, 34, 188, 118);
+            dctx.strokeRect(ox + 34, 174, 188, 170);
+            dctx.strokeRect(ox + 34, 366, 188, 114);
+            dctx.strokeStyle = 'rgba(235,175,120,0.28)'; dctx.lineWidth = 2.5;
+            dctx.strokeRect(ox + 42, 42, 172, 102);
+            dctx.strokeRect(ox + 42, 374, 172, 98);
+        });
+        // Concentric circular carved medallion across center meeting stile
+        [98, 72, 46].forEach((r, idx) => {
+            dctx.strokeStyle = idx % 2 === 0 ? '#3d1c0a' : '#c8844c';
+            dctx.lineWidth = idx === 0 ? 10 : 5;
+            dctx.beginPath(); dctx.arc(256, 259, r, 0, Math.PI * 2); dctx.stroke();
+        });
+        dctx.fillStyle = '#361707'; dctx.fillRect(252, 0, 8, 512);
+        // Twin brushed-brass handles
+        dctx.fillStyle = '#e6c57a';
+        dctx.fillRect(226, 232, 12, 58);
+        dctx.fillRect(274, 232, 12, 58);
+        const doorTex = wrapTex(drCvs, 1, 1);
+        const doorPBR = derivePBRMaps(drCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.28, maxRough: 0.62 });
+
+        // 4. Mocha-taupe architectural exterior stucco
+        const mtCvs = document.createElement('canvas'); mtCvs.width = 512; mtCvs.height = 512;
+        const mtCtx = mtCvs.getContext('2d');
+        mtCtx.fillStyle = '#8b7765'; mtCtx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 8500; i++) {
+            const v = i % 2 === 0 ? 225 : 70;
+            mtCtx.fillStyle = `rgba(${v},${v - 10},${v - 20},${(0.03 + rand(i * 3.1) * 0.055).toFixed(3)})`;
+            mtCtx.fillRect(rand(i * 1.9) * 512, rand(i * 2.7) * 512, 2, 2);
+        }
+        const mochaTex = wrapTex(mtCvs, 2, 2);
+        const mochaPBR = derivePBRMaps(mtCvs, { maxSize: 512, normalStrength: 2.2, minRough: 0.62, maxRough: 0.90, repeat: mochaTex.repeat });
+
+        // 5. Golden-teak ribbed wood soffit & vertical louver slats
+        const twCvs = document.createElement('canvas'); twCvs.width = 512; twCvs.height = 512;
+        const tctx = twCvs.getContext('2d');
+        tctx.fillStyle = '#2d1607'; tctx.fillRect(0, 0, 512, 512);
+        const slats = 16, sh = 512 / slats;
+        for (let i = 0; i < slats; i++) {
+            const y = i * sh, d = ((i * 5) % 5) - 2;
+            tctx.fillStyle = `rgb(${182 + d * 8},${118 + d * 6},${66 + d * 4})`;
+            tctx.fillRect(0, y + 3, 512, sh - 6);
+            tctx.fillStyle = 'rgba(255,222,175,0.22)'; tctx.fillRect(0, y + 3, 512, 2);
+            for (let g = 0; g < 6; g++) {
+                tctx.fillStyle = `rgba(60,28,10,${(0.10 + (g % 2) * 0.07).toFixed(2)})`;
+                tctx.fillRect(0, y + 6 + g * 4, 512, 1.3);
+            }
+        }
+        const teakTex = wrapTex(twCvs, 2, 1);
+        const teakPBR = derivePBRMaps(twCvs, { maxSize: 512, normalStrength: 3.4, minRough: 0.42, maxRough: 0.86, repeat: teakTex.repeat });
+
+        // 6. Azure mosaic pool tiles & caustic water
+        const plCvs = document.createElement('canvas'); plCvs.width = 512; plCvs.height = 512;
+        const pctx = plCvs.getContext('2d');
+        const pg = pctx.createLinearGradient(0, 0, 512, 512);
+        pg.addColorStop(0.0, '#0ea5d9'); pg.addColorStop(0.5, '#1982b8'); pg.addColorStop(1.0, '#0b6ea0');
+        pctx.fillStyle = pg; pctx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 32) {
+            for (let x = 0; x < 512; x += 32) {
+                const shift = (rand(x * 1.3 + y * 2.7) - 0.5) * 28;
+                pctx.fillStyle = `rgba(${Math.round(35 + shift)},${Math.round(145 + shift)},${Math.round(215 + shift)},0.28)`;
+                pctx.fillRect(x + 2, y + 2, 28, 28);
+            }
+        }
+        pctx.strokeStyle = 'rgba(215,248,255,0.34)';
+        for (let i = 0; i < 42; i++) {
+            const cx = rand(i * 4.7) * 512, cy = rand(i * 8.3) * 512, r = 18 + rand(i * 1.7) * 44;
+            pctx.lineWidth = 2.0 + (i % 2);
+            pctx.beginPath(); pctx.arc(cx, cy, r, rand(i) * 4, rand(i) * 4 + 2.1); pctx.stroke();
+        }
+        const poolTex = wrapTex(plCvs, 2, 2);
+        const poolPBR = derivePBRMaps(plCvs, { maxSize: 512, normalStrength: 2.2, minRough: 0.03, maxRough: 0.12, repeat: poolTex.repeat });
+
+        // 7. Purple-and-white striped octagonal patio umbrella canvas
+        const umCvs = document.createElement('canvas'); umCvs.width = 512; umCvs.height = 512;
+        const uctx = umCvs.getContext('2d');
+        const stripes = 16;
+        for (let i = 0; i < stripes; i++) {
+            const a0 = (i / stripes) * Math.PI * 2;
+            const a1 = ((i + 1) / stripes) * Math.PI * 2;
+            uctx.fillStyle = i % 2 === 0 ? '#5b3e7c' : '#f4f2f7';
+            uctx.beginPath(); uctx.moveTo(256, 256); uctx.arc(256, 256, 360, a0, a1); uctx.closePath(); uctx.fill();
+        }
+        const umbTex = new THREE.CanvasTexture(umCvs);
+        umbTex.anisotropy = maxAniso;
+        if (THREE.sRGBEncoding) umbTex.encoding = THREE.sRGBEncoding;
+
+        // 8. High-DPI "Clubhouse" navy-blue script/italic channel-letter texture
+        const snCvs = document.createElement('canvas'); snCvs.width = 1024; snCvs.height = 256;
+        const sctx = snCvs.getContext('2d');
+        sctx.clearRect(0, 0, 1024, 256);
+        sctx.font = 'italic bold 168px Georgia, "Palatino Linotype", "Times New Roman", serif';
+        sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
+        sctx.fillStyle = '#0f397a';
+        sctx.fillText('Clubhouse', 512, 134);
+        const signTex = new THREE.CanvasTexture(snCvs);
+        signTex.anisotropy = maxAniso;
+        if (THREE.sRGBEncoding) signTex.encoding = THREE.sRGBEncoding;
+
+        // 9. Warm softly backlit luxury interior backdrop behind curtain glazing
+        const ciCvs = document.createElement('canvas'); ciCvs.width = 256; ciCvs.height = 256;
+        const cctx = ciCvs.getContext('2d');
+        const cg = cctx.createLinearGradient(0, 0, 0, 256);
+        cg.addColorStop(0.0, '#cfe0eb'); cg.addColorStop(0.42, '#9db8c8'); cg.addColorStop(0.70, '#728998'); cg.addColorStop(1.0, '#4f5d64');
+        cctx.fillStyle = cg; cctx.fillRect(0, 0, 256, 256);
+        cctx.fillStyle = 'rgba(255,230,185,0.22)';
+        cctx.fillRect(36, 48, 184, 70);
+        cctx.fillStyle = 'rgba(255,244,214,0.40)';
+        cctx.beginPath(); cctx.arc(82, 34, 16, 0, Math.PI * 2); cctx.fill();
+        cctx.beginPath(); cctx.arc(174, 34, 16, 0, Math.PI * 2); cctx.fill();
+        const interiorGlassTex = wrapTex(ciCvs, 1, 1);
+
+        // White horizontal grooved cladding strip (beside right entrance marble bay)
+        const grCvs = document.createElement('canvas'); grCvs.width = 256; grCvs.height = 256;
+        const gctx = grCvs.getContext('2d');
+        gctx.fillStyle = '#f2efe9'; gctx.fillRect(0, 0, 256, 256);
+        for (let y = 0; y < 256; y += 22) {
+            gctx.fillStyle = 'rgba(110,104,94,0.34)'; gctx.fillRect(0, y, 256, 3);
+        }
+        const grooveTex = wrapTex(grCvs, 1, 1);
+        const groovePBR = derivePBRMaps(grCvs, { maxSize: 256, normalStrength: 2.8, minRough: 0.62, maxRough: 0.90 });
+
+        // 10. Crisp feathery alpha-cutout tropical palm frond CanvasTexture (14-frond lush crowns!)
+        const frCvs = document.createElement('canvas'); frCvs.width = 256; frCvs.height = 512;
+        const fctx = frCvs.getContext('2d');
+        fctx.clearRect(0, 0, 256, 512);
+        // Central tapering green-olive rachis (stem)
+        fctx.strokeStyle = '#3f621f';
+        fctx.lineWidth = 7;
+        fctx.beginPath(); fctx.moveTo(128, 512); fctx.lineTo(128, 18); fctx.stroke();
+        // 28 pairs of crisp tapered arching leaflets along both sides
+        for (let i = 0; i < 28; i++) {
+            const t = i / 27;
+            const sy = 492 - t * 462;
+            const span = Math.sin(Math.pow(t, 0.72) * Math.PI) * 116 + 12 * (1 - t);
+            const gVal = Math.round(92 + t * 52 + (i % 2) * 14);
+            const rVal = Math.round(38 + t * 26);
+            const bVal = Math.round(24 + t * 14);
+            fctx.fillStyle = `rgb(${rVal},${gVal},${bVal})`;
+            [-1, 1].forEach(side => {
+                fctx.beginPath();
+                fctx.moveTo(128, sy + 4);
+                fctx.quadraticCurveTo(128 + side * span * 0.55, sy - 14 - t * 10, 128 + side * span, sy - 2 - t * 18);
+                fctx.quadraticCurveTo(128 + side * span * 0.50, sy - 3 - t * 4, 128, sy - 5);
+                fctx.closePath();
+                fctx.fill();
+            });
+        }
+        const palmFrondTex = new THREE.CanvasTexture(frCvs);
+        palmFrondTex.anisotropy = maxAniso;
+        if (THREE.sRGBEncoding) palmFrondTex.encoding = THREE.sRGBEncoding;
+
+        // 11. Ringed weathered coconut palm trunk texture (256x256)
+        const ptCvs = document.createElement('canvas'); ptCvs.width = 256; ptCvs.height = 256;
+        const ptCtx = ptCvs.getContext('2d');
+        ptCtx.fillStyle = '#756657'; ptCtx.fillRect(0, 0, 256, 256);
+        for (let y = 0; y < 256; y += 16) {
+            ptCtx.fillStyle = y % 32 === 0 ? 'rgba(54,44,35,0.45)' : 'rgba(150,136,120,0.22)';
+            ptCtx.fillRect(0, y, 256, 6);
+            ptCtx.fillStyle = 'rgba(40,30,22,0.32)';
+            ptCtx.fillRect(0, y + 6, 256, 2);
+        }
+        const palmTrunkTex = wrapTex(ptCvs, 1, 5);
+        const palmTrunkPBR = derivePBRMaps(ptCvs, { maxSize: 256, normalStrength: 2.8, minRough: 0.78, maxRough: 0.96, repeat: palmTrunkTex.repeat });
+
+        return {
+            ledgeTex, ledgeNormal: ledgePBR.normalMap, ledgeRough: ledgePBR.roughnessMap,
+            marbleTex, marbleNormal: marblePBR.normalMap, marbleRough: marblePBR.roughnessMap,
+            doorTex, doorNormal: doorPBR.normalMap, doorRough: doorPBR.roughnessMap,
+            mochaTex, mochaNormal: mochaPBR.normalMap, mochaRough: mochaPBR.roughnessMap,
+            teakTex, teakNormal: teakPBR.normalMap, teakRough: teakPBR.roughnessMap,
+            poolTex, poolNormal: poolPBR.normalMap,
+            grooveTex, grooveNormal: groovePBR.normalMap, grooveRough: groovePBR.roughnessMap,
+            palmTrunkTex, palmTrunkNormal: palmTrunkPBR.normalMap, palmTrunkRough: palmTrunkPBR.roughnessMap,
+            umbTex, signTex, interiorGlassTex, palmFrondTex
+        };
+    }
+
+    /**
+     * Build the 1:1 3D Avatar 3 Clubhouse & Pool Resort Compound strictly inside Plot No. 6.
+     * Local coordinate frame: 1 unit = 1.00 real-world meter (isotropic via metricPropMatrix).
+     * +Z faces NW toward the Diagonal Entrance Boulevard, -X toward Plot 5, +X toward V7 road.
+     */
+    function setupPlot6Clubhouse() {
+        if (!layoutWorldGroup || !plotGroups['6']) return;
+        const old = layoutWorldGroup.getObjectByName('Avatar3Clubhouse');
+        if (old) layoutWorldGroup.remove(old);
+
+        const tex = createClubhouseTextures();
+        const { stuccoTex, stuccoNormal, stuccoRough, graniteTex, graniteNormal, graniteRough, foliageTex, foliageNormal, foliageRough } = getArchitecturalTextures();
+        const { paverTex, paverNormal, paverRough } = getParkTextures();
+        const toLin = hex => {
+            const c = new THREE.Color(hex);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            return c;
+        };
+
+        // Shared 3-map PBR materials tuned to the reference render
+        const whiteMat = new THREE.MeshStandardMaterial({
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.66,
+            color: toLin(0xf4f1ea), metalness: 0.02, envMapIntensity: 0.44, fog: false
+        });
+        const mochaMat = new THREE.MeshStandardMaterial({
+            map: tex.mochaTex, normalMap: tex.mochaNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: tex.mochaRough, roughness: tex.mochaRough ? 1.0 : 0.76,
+            color: 0xffffff, metalness: 0.02, envMapIntensity: 0.36, fog: false
+        });
+        const taupeLightMat = new THREE.MeshStandardMaterial({
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.74,
+            color: toLin(0xa89786), metalness: 0.02, envMapIntensity: 0.36, fog: false
+        });
+        const ledgestoneMat = new THREE.MeshStandardMaterial({
+            map: tex.ledgeTex, normalMap: tex.ledgeNormal, normalScale: new THREE.Vector2(1.3, 1.3),
+            roughnessMap: tex.ledgeRough, roughness: tex.ledgeRough ? 1.0 : 0.88,
+            color: 0xffffff, metalness: 0.0, envMapIntensity: 0.32, fog: false
+        });
+        const marbleMat = new THREE.MeshStandardMaterial({
+            map: tex.marbleTex, normalMap: tex.marbleNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+            roughnessMap: tex.marbleRough, roughness: tex.marbleRough ? 1.0 : 0.24,
+            color: 0xffffff, metalness: 0.08, envMapIntensity: 0.78, fog: false
+        });
+        const grooveMat = new THREE.MeshStandardMaterial({
+            map: tex.grooveTex, normalMap: tex.grooveNormal, normalScale: new THREE.Vector2(0.9, 0.9),
+            roughnessMap: tex.grooveRough, roughness: tex.grooveRough ? 1.0 : 0.72,
+            color: 0xffffff, metalness: 0.0, envMapIntensity: 0.34, fog: false
+        });
+        const teakMat = new THREE.MeshStandardMaterial({
+            map: tex.teakTex, normalMap: tex.teakNormal, normalScale: new THREE.Vector2(1.15, 1.15),
+            roughnessMap: tex.teakRough, roughness: tex.teakRough ? 1.0 : 0.58,
+            color: 0xffffff, emissive: toLin(0x5c2e0c), emissiveMap: tex.teakTex, emissiveIntensity: 0.28,
+            metalness: 0.04, envMapIntensity: 0.46, fog: false
+        });
+        const doorMat = new THREE.MeshStandardMaterial({
+            map: tex.doorTex, normalMap: tex.doorNormal, normalScale: new THREE.Vector2(1.05, 1.05),
+            roughnessMap: tex.doorRough, roughness: tex.doorRough ? 1.0 : 0.46,
+            color: 0xffffff, metalness: 0.08, envMapIntensity: 0.58, fog: false
+        });
+        const curtainGlassMat = new THREE.MeshStandardMaterial({
+            map: tex.interiorGlassTex, color: toLin(0xdaf0fb),
+            roughness: 0.06, metalness: 0.55, envMapIntensity: 1.50,
+            side: THREE.FrontSide, fog: false
+        });
+        const railGlassMat = new THREE.MeshStandardMaterial({
+            color: toLin(0x8ec5dc), roughness: 0.05, metalness: 0.38, envMapIntensity: 1.40,
+            transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, fog: false
+        });
+        const steelMat = new THREE.MeshStandardMaterial({
+            color: toLin(0xdce2e8), roughness: 0.20, metalness: 0.88, envMapIntensity: 1.25, fog: false
+        });
+        const darkFrameMat = new THREE.MeshStandardMaterial({
+            color: toLin(0x3a4048), roughness: 0.38, metalness: 0.55, envMapIntensity: 0.72, fog: false
+        });
+        const graniteStepMat = new THREE.MeshStandardMaterial({
+            map: graniteTex, normalMap: graniteNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: graniteRough, roughness: graniteRough ? 1.0 : 0.65,
+            color: toLin(0x4b515a), metalness: 0.08, envMapIntensity: 0.42, fog: false
+        });
+        const deckMat = new THREE.MeshStandardMaterial({
+            map: paverTex, normalMap: paverNormal, normalScale: new THREE.Vector2(0.90, 0.90),
+            roughnessMap: paverRough, roughness: paverRough ? 1.0 : 0.80,
+            color: toLin(0xe8decb), metalness: 0.0, envMapIntensity: 0.32, fog: false
+        });
+        const charcoalPaverMat = new THREE.MeshStandardMaterial({
+            map: paverTex, normalMap: paverNormal, normalScale: new THREE.Vector2(0.95, 0.95),
+            roughnessMap: paverRough, roughness: paverRough ? 1.0 : 0.82,
+            color: toLin(0x6d747e), metalness: 0.02, envMapIntensity: 0.30, fog: false
+        });
+        const creamWallMat = new THREE.MeshStandardMaterial({
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.72,
+            color: toLin(0xede0cb), metalness: 0.0, envMapIntensity: 0.32, fog: false
+        });
+        const poolWaterMat = new THREE.MeshStandardMaterial({
+            map: tex.poolTex, normalMap: tex.poolNormal, normalScale: new THREE.Vector2(0.65, 0.65),
+            color: toLin(0xd4f4ff), roughness: 0.04, metalness: 0.14, envMapIntensity: 1.55,
+            transparent: true, opacity: 0.94, side: THREE.DoubleSide, fog: false
+        });
+        const poolTileMat = new THREE.MeshStandardMaterial({
+            map: tex.poolTex, color: toLin(0x1f7ec0), roughness: 0.25, metalness: 0.08, envMapIntensity: 0.75, fog: false
+        });
+        const warmLedMat = new THREE.MeshStandardMaterial({
+            color: 0xfff8dc, emissive: 0xffd782, emissiveIntensity: 0.85, roughness: 0.2, toneMapped: false, fog: false
+        });
+        streetLightEmissiveMaterials.push(warmLedMat);
+        const umbMat = new THREE.MeshStandardMaterial({
+            map: tex.umbTex, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.24, side: THREE.DoubleSide, fog: false
+        });
+        const navyMat = new THREE.MeshStandardMaterial({ color: toLin(0x1c2b48), roughness: 0.78, fog: false });
+        // Lift colors so multiplied foliageTex yields vibrant sunlit crimson-burgundy, plum-purple & lush green (zero muddy black!)
+        const leafGreenMat = new THREE.MeshStandardMaterial({
+            map: foliageTex, normalMap: foliageNormal, roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.86,
+            color: toLin(0x7ac766), envMapIntensity: 0.28, fog: false
+        });
+        const leafBurgundyMat = new THREE.MeshStandardMaterial({
+            normalMap: foliageNormal, roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.82,
+            color: toLin(0x9e2240), envMapIntensity: 0.28, fog: false
+        });
+        const leafPurpleMat = new THREE.MeshStandardMaterial({
+            normalMap: foliageNormal, roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.82,
+            color: toLin(0x883a8c), envMapIntensity: 0.28, fog: false
+        });
+        const flowerWhiteMat = new THREE.MeshStandardMaterial({ color: toLin(0xf8fafc), roughness: 0.65, fog: false });
+        const flowerYellowMat = new THREE.MeshStandardMaterial({ color: toLin(0xeab308), roughness: 0.62, fog: false });
+
+        const ch = new THREE.Group();
+        ch.name = 'Avatar3Clubhouse';
+        // Anchor strictly inside Plot 6 polygon, facing NW toward Diagonal Entrance Boulevard (1 unit = 1 real meter!)
+        const yaw = roadFacingYaw(plotGroups['6'], { plot_no: '6' });
+        ch.matrixAutoUpdate = false;
+        ch.matrix.copy(metricPropMatrix(new THREE.Vector3(47.65, 0.045, 26.65), yaw, 1 / calibration.scale));
+
+        const addBox = (parent, w, h, d, x, y, z, mat, cast = true, rx = 0, ry = 0, rz = 0) => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            m.position.set(x, y, z);
+            if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+            m.castShadow = cast;
+            m.receiveShadow = true;
+            parent.add(m);
+            return m;
+        };
+
+        const addExtrudedRibbon = (ptsOuter, ptsInner, depth, zCenter, mat, bevel = 0.04, cast = true) => {
+            const shape = new THREE.Shape();
+            shape.moveTo(ptsOuter[0][0], ptsOuter[0][1]);
+            for (let i = 1; i < ptsOuter.length; i++) shape.lineTo(ptsOuter[i][0], ptsOuter[i][1]);
+            for (let i = ptsInner.length - 1; i >= 0; i--) shape.lineTo(ptsInner[i][0], ptsInner[i][1]);
+            shape.closePath();
+            const geo = new THREE.ExtrudeGeometry(shape, {
+                depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 24
+            });
+            geo.translate(0, 0, -depth / 2);
+            geo.computeVertexNormals();
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.z = zCenter;
+            mesh.castShadow = cast;
+            mesh.receiveShadow = true;
+            ch.add(mesh);
+            return mesh;
+        };
+
+        const addFramedWindow = (x, y, z, w, h, rotY = 0) => {
+            const wg = new THREE.Group();
+            wg.position.set(x, y, z);
+            wg.rotation.y = rotY;
+            addBox(wg, w + 0.16, h + 0.16, 0.10, 0, 0, 0, whiteMat, false);
+            addBox(wg, w, h, 0.12, 0, 0, 0.01, curtainGlassMat, false);
+            addBox(wg, 0.05, h, 0.14, 0, 0, 0.02, darkFrameMat, false);
+            ch.add(wg);
+        };
+
+        const addGlassRailing = (x0, z0, x1, z1, yBase, h = 0.94) => {
+            const dx = x1 - x0, dz = z1 - z0;
+            const len = Math.hypot(dx, dz);
+            if (len < 0.1) return;
+            const angle = Math.atan2(-dz, dx);
+            const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+            const rg = new THREE.Group();
+            rg.position.set(mx, yBase, mz);
+            rg.rotation.y = angle;
+            const panel = new THREE.Mesh(new THREE.BoxGeometry(len, h - 0.08, 0.035), railGlassMat);
+            panel.position.y = (h - 0.08) / 2 + 0.04;
+            rg.add(panel);
+            addBox(rg, len + 0.06, 0.05, 0.065, 0, h, 0, steelMat, false);
+            const posts = Math.max(2, Math.round(len / 1.5) + 1);
+            for (let i = 0; i < posts; i++) {
+                const px = -len / 2 + (i / (posts - 1)) * len;
+                addBox(rg, 0.045, h, 0.045, px, h / 2, 0, steelMat, false);
+            }
+            ch.add(rg);
+        };
+
+        const addCurvedGlassRailing = (cx, cz, radius, yBase, aStart, aEnd, h = 0.94, segs = 14) => {
+            const geo = new THREE.CylinderGeometry(radius, radius, h - 0.08, segs, 1, true, aStart, aEnd - aStart);
+            const panel = new THREE.Mesh(geo, railGlassMat);
+            panel.position.set(cx, yBase + (h - 0.08) / 2 + 0.04, cz);
+            ch.add(panel);
+            const pts = [];
+            for (let i = 0; i <= segs; i++) {
+                const a = aStart + (i / segs) * (aEnd - aStart);
+                pts.push(new THREE.Vector3(cx + Math.sin(a) * radius, yBase + h, cz + Math.cos(a) * radius));
+            }
+            const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, 0.028, 6, false), steelMat);
+            ch.add(rail);
+            [0, 0.5, 1].forEach(t => {
+                const a = aStart + t * (aEnd - aStart);
+                addBox(ch, 0.042, h, 0.042, cx + Math.sin(a) * radius, yBase + h / 2, cz + Math.cos(a) * radius, steelMat, false);
+            });
+        };
+
+        // ── 1. Base Plinth, Sun Deck & Front-Right Granite Entrance Steps ──
+        addBox(ch, 12.6, 0.42, 8.6, 0.1, 0.21, -2.5, creamWallMat, false); // Building base slab
+        addBox(ch, 10.6, 0.14, 3.2, -1.3, 0.07, 1.5, deckMat, false);       // Poolside sun deck behind pool
+        // 3 flamed dark-granite entrance steps front-right
+        [0, 1, 2].forEach(s => {
+            addBox(ch, 2.05, 0.14, 0.44 + (2 - s) * 0.36, 4.35, 0.07 + s * 0.135, 1.38 - s * 0.20, graniteStepMat, false);
+        });
+
+        // ── 2. Building Structural Core (G+2: G 0.42..3.65, L1 3.65..6.85, L2 6.85..10.05) ──
+        // Main center-right solid core
+        addBox(ch, 8.2, 9.63, 6.8, 1.9, 5.235, -3.6, mochaMat, true);
+        // Stepped left wing core (recessed slightly back for layered depth)
+        addBox(ch, 3.6, 3.23, 6.2, -4.0, 2.035, -3.7, ledgestoneMat, true);   // G: Natural stacked ledgestone
+        addBox(ch, 3.6, 3.20, 6.2, -4.0, 5.25, -3.7, taupeLightMat, true);    // L1: Taupe-beige stucco
+        addBox(ch, 3.6, 3.20, 6.0, -4.0, 8.45, -3.8, mochaMat, true);         // L2: Back terrace wall
+
+        // Front Left Wing Windows (G ledgestone + L1 stucco + L2 terrace sliding door)
+        addFramedWindow(-4.0, 2.15, -0.58, 1.72, 1.52);
+        addFramedWindow(-4.0, 5.30, -0.58, 1.72, 1.52);
+        addFramedWindow(-3.8, 8.35, -0.78, 1.88, 2.55);
+
+        // Ground-Right Entrance Bay: Polished Grey-Taupe Emperador Marble + White Grooved Strip + Grand Carved Double Teak Door
+        addBox(ch, 3.30, 3.23, 0.22, 4.35, 2.035, -0.14, marbleMat, false);
+        addBox(ch, 0.62, 3.23, 0.25, 2.95, 2.035, -0.13, grooveMat, false);
+        addBox(ch, 1.86, 2.48, 0.14, 4.35, 1.66, -0.02, doorMat, false);
+        addBox(ch, 2.02, 0.12, 0.20, 4.35, 2.92, 0.00, darkFrameMat, false);
+        // Right elevation framed windows across G, L1, L2
+        [-1.1, -2.5, -3.9].forEach(wz => addFramedWindow(6.02, 2.10, wz, 0.92, 1.52, Math.PI / 2));
+        [-1.5, -3.4].forEach(wz => addFramedWindow(6.02, 5.30, wz, 1.05, 1.48, Math.PI / 2));
+        [-1.5, -3.4].forEach(wz => addFramedWindow(6.02, 8.45, wz, 1.05, 1.48, Math.PI / 2));
+
+        // Center Panoramic Mullioned Curtain Glass Bay across G, L1, L2
+        [2.035, 5.25, 8.45].forEach((gy, fl) => {
+            const gh = fl === 0 ? 3.12 : 2.98;
+            addBox(ch, 2.95, gh, 0.12, -0.68, gy, -0.22, curtainGlassMat, false);
+            // Slim metallic horizontal transom & vertical mullions
+            addBox(ch, 3.00, 0.07, 0.16, -0.68, gy + 0.35, -0.18, steelMat, false);
+            addBox(ch, 0.07, gh, 0.16, -0.68, gy, -0.18, steelMat, false);
+            addBox(ch, 0.07, gh, 0.16, -2.12, gy, -0.18, steelMat, false);
+            addBox(ch, 0.07, gh, 0.16, 0.78, gy, -0.18, steelMat, false);
+            // Narrow vertical glass slot right of the teak louver column
+            addBox(ch, 0.56, gh, 0.12, 2.38, gy, -0.22, curtainGlassMat, false);
+        });
+
+        // Continuous 3-Story Vertical Golden-Teak Wood Louver Column (9 deep 3D fins)
+        for (let i = 0; i < 9; i++) {
+            const fx = 0.88 + i * 0.155;
+            addBox(ch, 0.075, 9.60, 0.24, fx, 5.22, -0.12, teakMat, true);
+        }
+
+        // L1 Right Mocha-Taupe Feature Wall: 6 Staggered Recessed Glowing Horizontal Light Slots
+        [
+            [3.55, 6.08, 0.72], [4.92, 6.26, 0.68],
+            [3.92, 5.58, 0.90], [5.18, 5.14, 0.72],
+            [3.58, 4.74, 0.78], [4.86, 4.46, 0.66]
+        ].forEach(([sx, sy, sw]) => {
+            addBox(ch, sw + 0.08, 0.17, 0.08, sx, sy, -0.18, whiteMat, false);
+            addBox(ch, sw, 0.09, 0.09, sx, sy, -0.15, warmLedMat, false);
+        });
+
+        // L2 Right Mocha-Taupe Crown Wall: Prominent Official AVATAR 3 / ASPIREALTY Emblem
+        new THREE.TextureLoader().load('assets/avatar3-schematic-logo.png', ltex => {
+            ltex.anisotropy = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
+            if (THREE.sRGBEncoding) ltex.encoding = THREE.sRGBEncoding;
+            const logoMat = new THREE.MeshBasicMaterial({ map: ltex, transparent: true, alphaTest: 0.04, side: THREE.FrontSide, toneMapped: false, fog: false });
+            const shMat = new THREE.MeshBasicMaterial({ map: ltex, color: 0x261a10, transparent: true, opacity: 0.26, alphaTest: 0.06, side: THREE.FrontSide, depthWrite: false, fog: false });
+            const lw = 1.85, lh = 1.85, lx = 4.35, ly = 9.04;
+            const sh = new THREE.Mesh(new THREE.PlaneGeometry(lw, lh), shMat);
+            sh.position.set(lx + 0.03, ly - 0.03, -0.16);
+            ch.add(sh);
+            const lf = new THREE.Mesh(new THREE.PlaneGeometry(lw, lh), logoMat);
+            lf.position.set(lx, ly, -0.12);
+            lf.name = 'ClubhouseAvatar3Logo';
+            ch.add(lf);
+        });
+
+        // ── 3. Four Signature Sweeping White Sculptural Ribbons + Teak Soffits + Warm Pot-Lights ──
+        // (a) Top Crown Roof Hood sweeping across front & wrapping down right edge
+        const rCrownOut = new THREE.SplineCurve([
+            new THREE.Vector2(-2.95, 10.92), new THREE.Vector2(1.60, 10.95), new THREE.Vector2(6.15, 10.92),
+            new THREE.Vector2(7.05, 10.35), new THREE.Vector2(7.25, 8.20), new THREE.Vector2(6.95, 5.45), new THREE.Vector2(6.48, 3.65)
+        ]).getPoints(44).map(v => [v.x, v.y]);
+        const rCrownIn = new THREE.SplineCurve([
+            new THREE.Vector2(-2.95, 10.12), new THREE.Vector2(1.60, 10.14), new THREE.Vector2(5.90, 10.12),
+            new THREE.Vector2(6.42, 9.65), new THREE.Vector2(6.62, 8.05), new THREE.Vector2(6.42, 5.45), new THREE.Vector2(6.12, 3.65)
+        ]).getPoints(44).map(v => [v.x, v.y]);
+        addExtrudedRibbon(rCrownOut, rCrownIn, 7.6, -2.55, whiteMat, 0.04);
+        // Warm golden-teak soffit lining underside of top crown overhang
+        addBox(ch, 9.15, 0.08, 1.35, 1.65, 10.08, 0.45, teakMat, false);
+
+        // Flush 3D Extruded "Clubhouse" Navy-Blue Script Channel Letters on Top-Left Crown Fascia
+        const signFaceMat = new THREE.MeshBasicMaterial({ map: tex.signTex, transparent: true, alphaTest: 0.2, side: THREE.FrontSide, toneMapped: false, fog: false });
+        const signDepthMat = new THREE.MeshBasicMaterial({ map: tex.signTex, color: 0x07204d, transparent: true, alphaTest: 0.2, side: THREE.FrontSide, toneMapped: false, fog: false });
+        [-0.04, -0.02, 0.0].forEach(dz => {
+            const sl = new THREE.Mesh(new THREE.PlaneGeometry(3.25, 0.80), signDepthMat);
+            sl.position.set(-0.98, 10.52, 1.30 + dz);
+            ch.add(sl);
+        });
+        const signFront = new THREE.Mesh(new THREE.PlaneGeometry(3.25, 0.80), signFaceMat);
+        signFront.position.set(-0.98, 10.52, 1.33);
+        signFront.name = 'ClubhouseSignFront';
+        ch.add(signFront);
+
+        // (b) Top-Left Pergola Skylight Canopy -> S-curve down-right into L2 Front Balcony Fascia
+        const rPergOut = new THREE.SplineCurve([
+            new THREE.Vector2(-6.45, 8.65), new THREE.Vector2(-4.40, 8.72), new THREE.Vector2(-2.25, 8.65),
+            new THREE.Vector2(-0.55, 7.82), new THREE.Vector2(1.25, 7.22), new THREE.Vector2(6.48, 7.20)
+        ]).getPoints(44).map(v => [v.x, v.y]);
+        const rPergIn = new THREE.SplineCurve([
+            new THREE.Vector2(-6.45, 8.28), new THREE.Vector2(-4.40, 8.32), new THREE.Vector2(-2.25, 8.26),
+            new THREE.Vector2(-0.68, 7.45), new THREE.Vector2(1.25, 6.84), new THREE.Vector2(6.48, 6.82)
+        ]).getPoints(44).map(v => [v.x, v.y]);
+        addExtrudedRibbon(rPergOut, rPergIn, 2.25, 0.15, whiteMat, 0.03);
+        // Pergola skylight opening beams + glass on far left
+        [-5.6, -4.8, -4.0, -3.2].forEach(rx => addBox(ch, 0.12, 0.10, 1.65, rx, 8.48, 0.15, whiteMat, false));
+        addBox(ch, 3.1, 0.04, 1.65, -4.4, 8.54, 0.15, railGlassMat, false);
+        // L2 Main Balcony Floor Slab & Teak Soffit
+        addBox(ch, 7.6, 0.36, 1.95, 2.55, 7.00, 0.25, whiteMat, true);
+        addBox(ch, 7.5, 0.06, 1.80, 2.55, 6.81, 0.25, teakMat, false);
+
+        // (c) Bold Diagonal Ground-to-L1 Sweeping Ribbon + L1 Main Balcony Fascia
+        const rDiagOut = new THREE.SplineCurve([
+            new THREE.Vector2(-3.55, 0.42), new THREE.Vector2(-2.85, 2.85), new THREE.Vector2(-2.05, 5.25),
+            new THREE.Vector2(-1.15, 6.95), new THREE.Vector2(0.85, 7.20)
+        ]).getPoints(32).map(v => [v.x, v.y]);
+        const rDiagIn = new THREE.SplineCurve([
+            new THREE.Vector2(-3.08, 0.42), new THREE.Vector2(-2.40, 2.80), new THREE.Vector2(-1.60, 5.15),
+            new THREE.Vector2(-0.78, 6.58), new THREE.Vector2(0.85, 6.82)
+        ]).getPoints(32).map(v => [v.x, v.y]);
+        addExtrudedRibbon(rDiagOut, rDiagIn, 1.45, 0.55, whiteMat, 0.03);
+
+        // (d) Ground Arch Ribbon hugging panoramic glass bay -> L1 Front Balcony Fascia
+        const rArchOut = new THREE.SplineCurve([
+            new THREE.Vector2(-2.60, 0.42), new THREE.Vector2(-2.28, 2.45), new THREE.Vector2(-1.55, 3.75),
+            new THREE.Vector2(-0.20, 3.98), new THREE.Vector2(6.48, 3.98)
+        ]).getPoints(40).map(v => [v.x, v.y]);
+        const rArchIn = new THREE.SplineCurve([
+            new THREE.Vector2(-2.18, 0.42), new THREE.Vector2(-1.86, 2.40), new THREE.Vector2(-1.22, 3.36),
+            new THREE.Vector2(-0.20, 3.60), new THREE.Vector2(6.48, 3.60)
+        ]).getPoints(40).map(v => [v.x, v.y]);
+        addExtrudedRibbon(rArchOut, rArchIn, 2.10, 0.25, whiteMat, 0.03);
+        addBox(ch, 7.6, 0.36, 1.95, 2.55, 3.78, 0.28, whiteMat, true);
+        addBox(ch, 7.5, 0.06, 1.80, 2.55, 3.59, 0.28, teakMat, false);
+
+        // Rounded corner extensions wrapping L1 & L2 balcony edges cleanly onto the right elevation
+        [3.78, 7.00].forEach(by => {
+            const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.38, 18, 1, false, 0, Math.PI / 2), whiteMat);
+            cap.position.set(5.32, by, 0.05);
+            ch.add(cap);
+            const sof = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 0.06, 18, 1, false, 0, Math.PI / 2), teakMat);
+            sof.position.set(5.32, by - 0.19, 0.05);
+            ch.add(sof);
+        });
+
+        // Cantilevered Rounded D-Shaped Left L2 Balcony & Straight Left L1 Balcony
+        addBox(ch, 3.85, 0.34, 1.65, -4.25, 6.84, 0.32, whiteMat, true);
+        addBox(ch, 3.70, 0.06, 1.50, -4.25, 6.66, 0.32, teakMat, false);
+        const l2Round = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 0.34, 16, 1, false, Math.PI, Math.PI), whiteMat);
+        l2Round.position.set(-6.15, 6.84, 0.32);
+        ch.add(l2Round);
+        addBox(ch, 3.50, 0.32, 1.25, -4.05, 3.68, 0.15, whiteMat, true);
+
+        // Recessed Warm LED Pot-Lights in balcony & crown soffits
+        const potGeo = new THREE.CircleGeometry(0.11, 14);
+        potGeo.rotateX(Math.PI / 2);
+        [[10.02, [-1.5, 1.0, 3.5, 5.2], 0.48], [6.76, [0.5, 2.5, 4.5], 0.55], [3.54, [-0.5, 1.5, 3.5, 5.0], 0.58]].forEach(([py, xs, pz]) => {
+            xs.forEach(px => {
+                const pl = new THREE.Mesh(potGeo, warmLedMat);
+                pl.position.set(px, py, pz);
+                ch.add(pl);
+            });
+        });
+
+        // Tempered Blue-Glass Balcony Railings on all 4 terrace/balcony runs
+        addGlassRailing(-1.25, 1.15, 5.32, 1.15, 3.96);
+        addCurvedGlassRailing(5.32, 0.05, 1.12, 3.96, 0, Math.PI / 2);
+        addGlassRailing(-1.05, 1.15, 5.32, 1.15, 7.18);
+        addCurvedGlassRailing(5.32, 0.05, 1.12, 7.18, 0, Math.PI / 2);
+        addGlassRailing(-6.15, 1.12, -2.55, 1.12, 7.00);
+        addCurvedGlassRailing(-6.15, 0.32, 0.82, 7.00, Math.PI, Math.PI * 2);
+        addGlassRailing(-5.75, 0.72, -2.45, 0.72, 3.84);
+
+        // ── 4. Foreground Raised Cream Swimming Pool (hollow 4-wall basin so azure mosaic water shows clearly!) ──
+        const pCx = -2.85, pCz = 5.95, pW = 7.20, pD = 6.20, pH = 0.62, wallT = 0.34;
+        // 4 outer cream basin walls + 4 hollow beige coping ledge strips (open cavity inside!)
+        addBox(ch, pW + wallT * 2, pH, wallT, pCx, pH / 2, pCz - pD / 2 - wallT / 2, creamWallMat, true);
+        addBox(ch, pW + wallT * 2, pH, wallT, pCx, pH / 2, pCz + pD / 2 + wallT / 2, creamWallMat, true);
+        addBox(ch, wallT, pH, pD, pCx - pW / 2 - wallT / 2, pH / 2, pCz, creamWallMat, true);
+        addBox(ch, wallT, pH, pD, pCx + pW / 2 + wallT / 2, pH / 2, pCz, creamWallMat, true);
+        const copT = wallT + 0.08, copH = 0.09, copY = pH + 0.03;
+        addBox(ch, pW + copT * 2, copH, copT, pCx, copY, pCz - pD / 2 - wallT / 2, deckMat, false);
+        addBox(ch, pW + copT * 2, copH, copT, pCx, copY, pCz + pD / 2 + wallT / 2, deckMat, false);
+        addBox(ch, copT, copH, pD, pCx - pW / 2 - wallT / 2, copY, pCz, deckMat, false);
+        addBox(ch, copT, copH, pD, pCx + pW / 2 + wallT / 2, copY, pCz, deckMat, false);
+        // Cobalt mosaic tile inner waterline rim + basin floor
+        addBox(ch, pW, 0.24, pD, pCx, 0.14, pCz, poolTileMat, false);
+        const rimMat = new THREE.MeshStandardMaterial({ color: toLin(0x1b6ea8), roughness: 0.25, metalness: 0.10, fog: false });
+        addBox(ch, pW, 0.20, 0.06, pCx, pH - 0.11, pCz - pD / 2 + 0.03, rimMat, false);
+        addBox(ch, pW, 0.20, 0.06, pCx, pH - 0.11, pCz + pD / 2 - 0.03, rimMat, false);
+        addBox(ch, 0.06, 0.20, pD, pCx - pW / 2 + 0.03, pH - 0.11, pCz, rimMat, false);
+        addBox(ch, 0.06, 0.20, pD, pCx + pW / 2 - 0.03, pH - 0.11, pCz, rimMat, false);
+        // Rippled azure PBR water surface filling the open cavity
+        const pWater = new THREE.Mesh(new THREE.PlaneGeometry(pW - 0.02, pD - 0.02), poolWaterMat);
+        pWater.rotation.x = -Math.PI / 2;
+        pWater.position.set(pCx, pH - 0.03, pCz);
+        pWater.name = 'ClubhousePoolWater';
+        ch.add(pWater);
+        // Brushed stainless-steel curved pool ladder
+        [-0.22, 0.22].forEach(lx => {
+            const railCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-4.1 + lx, 0.30, 3.05),
+                new THREE.Vector3(-4.1 + lx, 1.10, 3.02),
+                new THREE.Vector3(-4.1 + lx, 1.16, 2.75),
+                new THREE.Vector3(-4.1 + lx, 0.66, 2.60)
+            ]);
+            ch.add(new THREE.Mesh(new THREE.TubeGeometry(railCurve, 12, 0.028, 6, false), steelMat));
+        });
+        // Tasteful stylized seated poolside sunbather perched on the west coping rim facing into the water
+        const skinMat = new THREE.MeshStandardMaterial({ color: toLin(0xd29c76), roughness: 0.72, fog: false });
+        const swimMat = new THREE.MeshStandardMaterial({ color: toLin(0x1f2937), roughness: 0.78, fog: false });
+        const bX = pCx - pW / 2 - 0.12, bZ = pCz + 0.45;
+        addBox(ch, 0.24, 0.44, 0.28, bX, copY + 0.28, bZ, skinMat, false);
+        const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), skinMat);
+        pHead.position.set(bX + 0.02, copY + 0.62, bZ);
+        ch.add(pHead);
+        addBox(ch, 0.30, 0.16, 0.32, bX + 0.10, copY + 0.10, bZ, swimMat, false);
+
+        // ── 5. Sun Deck Lounge Furniture & 2 Purple-and-White Striped Octagonal Umbrellas ──
+        const addLounger = (lx, lz, yawDeg = 0) => {
+            const lg = new THREE.Group();
+            lg.position.set(lx, 0.14, lz);
+            lg.rotation.y = yawDeg * Math.PI / 180;
+            addBox(lg, 0.78, 0.12, 1.88, 0, 0.26, 0, whiteMat, true);
+            addBox(lg, 0.72, 0.09, 1.24, 0, 0.36, 0.28, navyMat, false);
+            addBox(lg, 0.72, 0.09, 0.72, 0, 0.56, -0.56, navyMat, false, 0.58);
+            addBox(lg, 0.52, 0.07, 0.20, 0, 0.74, -0.74, whiteMat, false, 0.58);
+            [[-0.34, -0.76], [0.34, -0.76], [-0.34, 0.76], [0.34, 0.76]].forEach(([px, pz]) => {
+                addBox(lg, 0.06, 0.24, 0.06, px, 0.12, pz, whiteMat, false);
+            });
+            ch.add(lg);
+        };
+        addLounger(-2.35, 1.75, 10);
+        addLounger(0.35, 1.75, -14);
+        // White square side table between loungers
+        addBox(ch, 0.54, 0.06, 0.54, -1.00, 0.54, 1.80, whiteMat, false);
+        [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]].forEach(([tx, tz]) => {
+            addBox(ch, 0.05, 0.40, 0.05, -1.00 + tx, 0.34, 1.80 + tz, whiteMat, false);
+        });
+
+        // Two Signature Purple-and-White Striped Octagonal Patio Umbrellas
+        const addUmbrella = (ux, uz) => {
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 2.55, 8), steelMat);
+            pole.position.set(ux, 1.42, uz);
+            ch.add(pole);
+            const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.52, 0.46, 16), umbMat);
+            canopy.position.set(ux, 2.66, uz);
+            canopy.castShadow = true;
+            ch.add(canopy);
+        };
+        addUmbrella(-3.55, 2.38);
+        addUmbrella(1.38, 2.38);
+
+        // ── 6. Charcoal Paver Entrance Walkway & Layered Tropical Planting ──
+        addBox(ch, 2.35, 0.08, 12.2, 4.15, 0.04, 7.5, charcoalPaverMat, false);
+        // Foreground burgundy/crimson & purple foliage cluster with white blossoms at front-left pool corner
+        const addShrub = (sx, sz, r, mat, flowers = false, fMat = flowerWhiteMat) => {
+            const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), mat);
+            b.scale.set(1.22, 0.80, 1.12);
+            b.position.set(sx, r * 0.56, sz);
+            ch.add(b);
+            if (flowers) {
+                for (let k = 0; k < 3; k++) {
+                    const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.24, 0), fMat);
+                    fl.position.set(sx + (k - 1) * r * 0.52, r * 0.92, sz + ((k % 2) * 0.14 - 0.07));
+                    ch.add(fl);
+                }
+            }
+        };
+        [[-6.3, 9.6, 0.68], [-5.2, 9.9, 0.72], [-4.0, 9.8, 0.64]].forEach(([sx, sz, r], i) => {
+            addShrub(sx, sz, r, i % 2 === 0 ? leafBurgundyMat : leafPurpleMat, true, flowerWhiteMat);
+        });
+        [[-2.8, 9.8, 0.42], [-1.8, 9.8, 0.40], [-0.8, 9.8, 0.42], [0.2, 9.8, 0.40], [1.2, 9.7, 0.42]].forEach(([sx, sz, r]) => {
+            addShrub(sx, sz, r, leafGreenMat, true, flowerYellowMat);
+        });
+        // Trimmed green hedge border along right side of entrance walkway
+        [2.2, 3.3, 4.4, 5.5, 6.6, 7.7].forEach(hz => {
+            addShrub(5.55, hz, 0.44, leafGreenMat, hz > 4.0, flowerWhiteMat);
+        });
+
+        // 6 Realistic Curved Tropical Coconut/Areca Palms (ringed PBR trunks + 14-frond feathery alpha crowns!)
+        const trunkMat = new THREE.MeshStandardMaterial({
+            map: tex.palmTrunkTex, normalMap: tex.palmTrunkNormal, normalScale: new THREE.Vector2(1.0, 1.0),
+            roughnessMap: tex.palmTrunkRough, roughness: tex.palmTrunkRough ? 1.0 : 0.90,
+            color: 0xffffff, envMapIntensity: 0.22, fog: false
+        });
+        const frondMat = new THREE.MeshStandardMaterial({
+            map: tex.palmFrondTex, alphaTest: 0.35, transparent: false,
+            roughness: 0.68, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.30, fog: false
+        });
+        const addPalm = (px, pz, h, leanX, leanZ) => {
+            const curve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(px, 0, pz),
+                new THREE.Vector3(px + leanX * 0.35, h * 0.42, pz + leanZ * 0.35),
+                new THREE.Vector3(px + leanX, h, pz + leanZ)
+            ]);
+            const trunk = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.135, 8, false), trunkMat);
+            trunk.castShadow = true;
+            ch.add(trunk);
+            const crown = new THREE.Vector3(px + leanX, h, pz + leanZ);
+            // Two lush tiers of arching feathery fronds (upper 6 rising + lower 8 drooping gracefully)
+            [
+                { count: 6, len: 2.35, width: 1.08, pitch: 0.68, droop: 1.10, twist: 0.25 },
+                { count: 8, len: 2.95, width: 1.25, pitch: 1.28, droop: 1.55, twist: 0.0 }
+            ].forEach(tier => {
+                for (let i = 0; i < tier.count; i++) {
+                    const a = (i / tier.count) * Math.PI * 2 + tier.twist + (px * 0.27);
+                    const fLen = tier.len * (0.90 + ((i * 3) % 3) * 0.08);
+                    const geo = new THREE.PlaneGeometry(tier.width, fLen, 1, 6);
+                    geo.translate(0, fLen / 2, 0); // pivot cleanly at stem base!
+                    const pos = geo.attributes.position;
+                    for (let k = 0; k < pos.count; k++) {
+                        const t = pos.getY(k) / fLen;
+                        // +Z rotates to -Y (graceful downward droop) under positive rotation.x!
+                        pos.setZ(k, t * t * tier.droop);
+                    }
+                    geo.computeVertexNormals();
+                    const frond = new THREE.Mesh(geo, frondMat);
+                    frond.position.copy(crown);
+                    frond.rotation.order = 'YXZ';
+                    frond.rotation.y = a;
+                    frond.rotation.x = tier.pitch;
+                    ch.add(frond);
+                }
+            });
+        };
+        addPalm(-7.0, 2.2, 6.8, -0.55, 0.45);
+        addPalm(-6.6, -2.5, 8.2, -0.70, -0.25);
+        addPalm(7.2, 1.4, 7.6, 0.55, 0.30);
+        addPalm(7.5, -3.2, 8.8, 0.65, -0.35);
+        addPalm(2.8, 9.6, 5.2, 0.25, 0.30);
+        addPalm(-7.2, 7.0, 5.8, -0.45, 0.35);
+
+        layoutWorldGroup.add(ch);
+        if (renderer) renderer.shadowMap.needsUpdate = true;
+    }
+
     function setupDownloadedLandscaping() {
         if (!THREE.GLTFLoader || !window.AVATAR3_TREES_B64 || !window.AVATAR3_BENCH_B64) return;
         const parse = data => new Promise((resolve, reject) => {
@@ -3333,11 +4191,24 @@
             trees.traverse(obj => {
                 if (!obj.isMesh || !obj.material) return;
                 obj.material.fog = false;
-                obj.material.roughness = 0.90;
-                obj.material.envMapIntensity = 0.22;
+                obj.material.envMapIntensity = 0.26;
                 if (obj.material.map) {
-                    obj.material.map.anisotropy = Math.min(8, maxAniso);
+                    obj.material.map.anisotropy = Math.min(16, maxAniso);
                     obj.material.map.needsUpdate = true;
+                    if (obj.material.map.image) {
+                        const isLeaf = String(obj.material.name || '').toLowerCase().includes('leav');
+                        const pbr = derivePBRMaps(obj.material.map.image, {
+                            maxSize: 512,
+                            normalStrength: isLeaf ? 2.4 : 3.2,
+                            minRough: isLeaf ? 0.68 : 0.80,
+                            maxRough: 0.96
+                        });
+                        if (pbr.normalMap) { obj.material.normalMap = pbr.normalMap; obj.material.normalScale = new THREE.Vector2(isLeaf ? 0.65 : 1.05, isLeaf ? 0.65 : 1.05); }
+                        if (pbr.roughnessMap) { obj.material.roughnessMap = pbr.roughnessMap; obj.material.roughness = 1.0; }
+                        else { obj.material.roughness = 0.88; }
+                    }
+                } else {
+                    obj.material.roughness = 0.88;
                 }
                 if (String(obj.material.name || '').toLowerCase().includes('leav')) {
                     obj.material.alphaTest = 0.30;
@@ -3349,7 +4220,19 @@
             const benchPlacements = parks.flatMap(park => park.benches.map(([x, z, yaw]) => ({
                 position: new THREE.Vector3(x, 0.04, z), yaw, width: 0.94, park: park.name
             })));
-            bench.traverse(obj => { if (obj.isMesh && obj.material) obj.material.fog = false; });
+            bench.traverse(obj => {
+                if (!obj.isMesh || !obj.material) return;
+                obj.material.fog = false;
+                const mn = String(obj.material.name || '').toLowerCase();
+                if (obj.material.map && obj.material.map.image) {
+                    obj.material.map.anisotropy = Math.min(16, maxAniso);
+                    const pbr = derivePBRMaps(obj.material.map.image, { maxSize: 512, normalStrength: 2.8, minRough: 0.44, maxRough: 0.88 });
+                    if (pbr.normalMap) { obj.material.normalMap = pbr.normalMap; obj.material.normalScale = new THREE.Vector2(0.95, 0.95); }
+                    if (pbr.roughnessMap) { obj.material.roughnessMap = pbr.roughnessMap; obj.material.roughness = 1.0; }
+                } else if (/metal|iron|steel/.test(mn)) {
+                    obj.material.roughness = 0.32; obj.material.metalness = 0.78; obj.material.envMapIntensity = 0.95;
+                }
+            });
             instanceLandscapeModel(bench, benchPlacements, landscaping, 'ParkBenches');
 
             addParkPlayEquipment(landscaping);
@@ -3568,27 +4451,33 @@
 
             // 2. Main 3D Architecture Model (Customizable: Villa, Duplex, Bungalow, Open Plot)
             const style = customPlotStyles[plotNo] || globalDefaultStyle || 'villa';
-            const houseMesh = createPlotArchitectureMesh(plotNo, detail, status, colorHex, pWidth, pDepth, style, plotGroup);
-            houseMesh.name = 'House-' + plotNo;
-            plotGroup.name = 'Villa-' + plotNo;
-            plotGroup.add(houseMesh);
-            plotMeshes[plotNo] = houseMesh;
+            plotGroup.name = isClubhousePlot(plotNo) ? 'Clubhouse-6' : ('Villa-' + plotNo);
 
-            // Plot Number Sprite Floating Above Roof Peak
-            const labelSprite = createPlotNumberSprite(plotNo, colorHex);
-            labelSprite.position.set(0, houseMesh.userData.pHeight + 0.8, 0);
-            labelSprite.name = 'PlotNumber-' + plotNo;
-            labelSprite.userData = { plotNo, detail, status, statusHex: colorHex };
-            plotGroup.traverse(object => {
-                if (object.isMesh) Object.assign(object.userData, { plotNo, detail, status, statusHex: colorHex });
-            });
-            labelSprite.renderOrder = 999;
-            plotGroup.add(labelSprite);
-            plotButtons[plotNo] = labelSprite;
+            if (!isClubhousePlot(plotNo)) {
+                const houseMesh = createPlotArchitectureMesh(plotNo, detail, status, colorHex, pWidth, pDepth, style, plotGroup);
+                houseMesh.name = 'House-' + plotNo;
+                plotGroup.add(houseMesh);
+                plotMeshes[plotNo] = houseMesh;
+
+                // Plot Number Sprite Floating Above Roof Peak
+                const labelSprite = createPlotNumberSprite(plotNo, colorHex);
+                labelSprite.position.set(0, houseMesh.userData.pHeight + 0.8, 0);
+                labelSprite.name = 'PlotNumber-' + plotNo;
+                labelSprite.userData = { plotNo, detail, status, statusHex: colorHex };
+                plotGroup.traverse(object => {
+                    if (object.isMesh) Object.assign(object.userData, { plotNo, detail, status, statusHex: colorHex });
+                });
+                labelSprite.renderOrder = 999;
+                plotGroup.add(labelSprite);
+                plotButtons[plotNo] = labelSprite;
+            }
 
             layoutWorldGroup.add(plotGroup);
             plotGroups[plotNo] = plotGroup;
         });
+
+        // Build the 1:1 3D Clubhouse & Pool Resort Compound on Plot No. 6 after plotGroups['1'] & ['6'] exist
+        setupPlot6Clubhouse();
     }
 
 
@@ -3647,7 +4536,9 @@
             '11_-_Default': 0x3f752e
         };
         const metalMatSet = new Set(['13_-_Brushed_Metal_2', '14_-_Polished_Aluminum', 'Metal', '20_-_Polished_Aluminum']);
-        const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+        const woodMatSet = new Set(['03_-_Default', '04_-_Default', '21_-_Default']);
+        const stoneMatSet = new Set(['02_-_Default', '05_-_Default', '24_-_Default', 'Ceramic']);
+        const maxAniso = Math.min(16, renderer ? renderer.capabilities.getMaxAnisotropy() : 8);
         template.traverse(object => {
             if (!object.isMesh) return;
             const mat = object.material;
@@ -3675,9 +4566,9 @@
                 mat.color.setHex(0x109cc4);
                 if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
                 if (pondNormal) { mat.normalMap = pondNormal; mat.normalScale = new THREE.Vector2(0.45, 0.45); }
-                mat.roughness = 0.06;
-                mat.metalness = 0.16;
-                mat.envMapIntensity = 1.40;
+                mat.roughness = 0.04;
+                mat.metalness = 0.18;
+                mat.envMapIntensity = 1.50;
                 mat.transparent = true;
                 mat.opacity = 0.94;
                 mat.depthWrite = true;
@@ -3700,9 +4591,9 @@
             } else if (isGlass) {
                 mat.color.setHex(isFar && farVillaPalette[matName] ? farVillaPalette[matName] : 0x22364a);
                 if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
-                mat.roughness = isFar ? 0.90 : 0.06;
-                mat.metalness = isFar ? 0.0 : 0.78;
-                mat.envMapIntensity = isFar ? 0.12 : 1.45;
+                mat.roughness = isFar ? 0.90 : 0.05;
+                mat.metalness = isFar ? 0.0 : 0.80;
+                mat.envMapIntensity = isFar ? 0.12 : 1.55;
                 mat.side = THREE.DoubleSide;
             } else if (isFar) {
                 if (farVillaPalette[matName]) {
@@ -3715,20 +4606,27 @@
                 mat.side = THREE.FrontSide;
             } else {
                 if (metalMatSet.has(matName)) {
-                    mat.roughness = 0.28;
-                    mat.metalness = 0.78;
-                    mat.envMapIntensity = 1.10;
+                    mat.roughness = 0.24;
+                    mat.metalness = 0.84;
+                    mat.envMapIntensity = 1.20;
                 } else {
+                    const isWood = woodMatSet.has(matName);
+                    const isStone = stoneMatSet.has(matName);
                     if (mat.map && mat.map.image) {
-                        const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.4, minRough: 0.56, maxRough: 0.92 });
-                        if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.75, 0.75); }
+                        const pbr = derivePBRMaps(mat.map.image, {
+                            maxSize: 512,
+                            normalStrength: isWood ? 3.0 : (isStone ? 2.9 : 2.8),
+                            minRough: isWood ? 0.42 : (isStone ? 0.52 : 0.56),
+                            maxRough: isWood ? 0.86 : 0.92
+                        });
+                        if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.95, 0.95); }
                         if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
-                        else { mat.roughness = 0.84; }
+                        else { mat.roughness = 0.82; }
                     } else {
-                        mat.roughness = 0.84;
+                        mat.roughness = 0.82;
                     }
                     mat.metalness = 0.0;
-                    mat.envMapIntensity = 0.42;
+                    mat.envMapIntensity = isWood ? 0.50 : (isStone ? 0.46 : 0.42);
                 }
                 mat.side = THREE.FrontSide;
             }
@@ -4763,7 +5661,7 @@
         nearby.sort((a, b) => a.distance - b.distance);
 
         const hasFar = houseFarBatches.length > 0;
-        const medCap = isLowPowerDevice ? 18 : 42;
+        const medCap = isLowPowerDevice ? 18 : 72;
         const medSet = new Set();
         const farSet = new Set();
         nearby.forEach(({ item, distance }) => {
@@ -4814,6 +5712,14 @@
      * Select Plot: Focus Camera, Highlight Beacon, Open Details Modal
      */
     function selectPlot(plotNo, smoothFocus = true) {
+        if (isClubhousePlot(plotNo)) {
+            if (smoothFocus && plotGroups['6']) {
+                const worldPos = new THREE.Vector3();
+                plotGroups['6'].getWorldPosition(worldPos);
+                animateCameraTo(worldPos.clone().add(new THREE.Vector3(24, 24, 34)), worldPos);
+            }
+            return;
+        }
         const btn = plotButtons[plotNo];
         if (!btn) return;
 
@@ -5178,12 +6084,13 @@
             }
             globalDefaultStyle = 'downloaded';
             Object.keys(plotMeshes).forEach(plotNo => {
+                if (isClubhousePlot(plotNo)) return;
                 customPlotStyles[plotNo] = 'downloaded';
                 rebuildPlotModel(plotNo, 'downloaded', false, false);
             });
             buildHouseInstancedBatches();
             try { localStorage.setItem('avatar3_house_styles_v1', JSON.stringify(customPlotStyles)); } catch (_) {}
-            if (selectedPlotNo) {
+            if (selectedPlotNo && plotMeshes[selectedPlotNo]) {
                 const data = plotMeshes[selectedPlotNo].userData;
                 populateReferenceDrawer(data.detail, selectedPlotNo, data.status, data.baseColorHex);
             }
@@ -5442,6 +6349,7 @@
     }
 
     function rebuildPlotModel(plotNo, styleKey, animate = true, persist = true) {
+        if (isClubhousePlot(plotNo)) return;
         const oldMesh = plotMeshes[plotNo];
         const group = plotGroups[plotNo];
         if (!oldMesh || !group) return;
@@ -5501,9 +6409,10 @@
     function applyHouseStyleToAll(styleKey) {
         globalDefaultStyle = styleKey;
         Object.keys(plotMeshes).forEach(plotNo => {
+            if (isClubhousePlot(plotNo)) return;
             rebuildPlotModel(plotNo, styleKey);
         });
-        console.log(`✅ Applied architectural house style '${styleKey}' to all 206 plots.`);
+        console.log(`✅ Applied architectural house style '${styleKey}' to all residential plots (Plot 6 Clubhouse preserved).`);
     }
 
 
