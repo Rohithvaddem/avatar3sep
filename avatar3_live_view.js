@@ -867,8 +867,97 @@
     }
 
     /**
-     * Build a procedural architectural PBR texture library (512x512 POT CanvasTextures)
-     * shared across walls, arch, park woodwork, sandbox, mulch, foliage & pond boulders.
+     * Synthesize seamless tangent-space normalMap + calibrated roughnessMap (DataTextures, LinearEncoding)
+     * from any Canvas or loaded HTMLImageElement. Cached via WeakMap so every texture is computed once.
+     */
+    const _pbrMapCache = new WeakMap();
+    function derivePBRMaps(source, opts = {}) {
+        if (!source || !source.width || !source.height) return { normalMap: null, roughnessMap: null };
+        const maxSize = opts.maxSize || 256;
+        const strength = opts.normalStrength !== undefined ? opts.normalStrength : 2.4;
+        const minRough = opts.minRough !== undefined ? opts.minRough : 0.52;
+        const maxRough = opts.maxRough !== undefined ? opts.maxRough : 0.94;
+        const invertHeight = !!opts.invertHeight;
+        const invertRough = !!opts.invertRough;
+        const key = `${maxSize}:${strength}:${minRough}:${maxRough}:${invertHeight ? 1 : 0}:${invertRough ? 1 : 0}`;
+        let entry = _pbrMapCache.get(source);
+        if (!entry) { entry = {}; _pbrMapCache.set(source, entry); }
+        if (entry[key]) {
+            const cached = entry[key];
+            if (opts.repeat && cached.normalMap) {
+                const n = cached.normalMap.clone(); n.repeat.copy(opts.repeat); n.needsUpdate = true;
+                const r = cached.roughnessMap.clone(); r.repeat.copy(opts.repeat); r.needsUpdate = true;
+                return { normalMap: n, roughnessMap: r };
+            }
+            return cached;
+        }
+        try {
+            const pot = v => { let p = 32; while (p * 2 <= v && p * 2 <= maxSize) p *= 2; return p; };
+            const w = pot(source.width);
+            const h = pot(source.height);
+            const cvs = document.createElement('canvas');
+            cvs.width = w; cvs.height = h;
+            const ctx = cvs.getContext('2d');
+            ctx.drawImage(source, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h).data;
+            const lum = new Float32Array(w * h);
+            for (let i = 0; i < w * h; i++) {
+                const o = i * 4;
+                const l = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) / 255;
+                lum[i] = invertHeight ? (1.0 - l) : l;
+            }
+            const nBuf = new Uint8Array(w * h * 4);
+            const rBuf = new Uint8Array(w * h * 4);
+            const at = (x, y) => lum[((y + h) % h) * w + ((x + w) % w)];
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const tl = at(x - 1, y - 1), tc = at(x, y - 1), tr = at(x + 1, y - 1);
+                    const ml = at(x - 1, y),                          mr = at(x + 1, y);
+                    const bl = at(x - 1, y + 1), bc = at(x, y + 1), br = at(x + 1, y + 1);
+                    const gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+                    const gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+                    let nx = -gx * strength;
+                    let ny = -gy * strength;
+                    let nz = 1.0;
+                    const invLen = 1.0 / Math.hypot(nx, ny, nz);
+                    nx *= invLen; ny *= invLen; nz *= invLen;
+                    const idx = (y * w + x) * 4;
+                    nBuf[idx]     = Math.max(0, Math.min(255, Math.round((nx * 0.5 + 0.5) * 255)));
+                    nBuf[idx + 1] = Math.max(0, Math.min(255, Math.round((ny * 0.5 + 0.5) * 255)));
+                    nBuf[idx + 2] = Math.max(0, Math.min(255, Math.round((nz * 0.5 + 0.5) * 255)));
+                    nBuf[idx + 3] = 255;
+
+                    const hVal = lum[y * w + x];
+                    const t = invertRough ? hVal : (1.0 - hVal);
+                    const rv = Math.max(0, Math.min(255, Math.round((minRough + (maxRough - minRough) * t) * 255)));
+                    rBuf[idx] = rv; rBuf[idx + 1] = rv; rBuf[idx + 2] = rv; rBuf[idx + 3] = 255;
+                }
+            }
+            const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+            const makeDT = buf => {
+                const tex = new THREE.DataTexture(buf, w, h, THREE.RGBAFormat);
+                tex.wrapS = THREE.RepeatWrapping;
+                tex.wrapT = THREE.RepeatWrapping;
+                tex.minFilter = THREE.LinearMipmapLinearFilter;
+                tex.magFilter = THREE.LinearFilter;
+                tex.generateMipmaps = true;
+                tex.anisotropy = maxAniso;
+                if (THREE.LinearEncoding !== undefined) tex.encoding = THREE.LinearEncoding;
+                if (opts.repeat) tex.repeat.copy(opts.repeat);
+                tex.needsUpdate = true;
+                return tex;
+            };
+            const res = { normalMap: makeDT(nBuf), roughnessMap: makeDT(rBuf) };
+            entry[key] = res;
+            return res;
+        } catch (_) {
+            return { normalMap: null, roughnessMap: null };
+        }
+    }
+
+    /**
+     * Build a procedural architectural PBR texture library (512x512 POT CanvasTextures +
+     * true tangent-space normalMap & calibrated roughnessMap pairs).
      */
     function createArchitecturalTextures() {
         const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
@@ -1013,7 +1102,25 @@
         }
         const boulderTex = makeTex(boCvs, 1, 1);
 
-        return { stuccoTex, sandstoneAshlarTex, graniteTex, timberTex, sandTex, foliageTex, mulchTex, boulderTex };
+        const stPBR = derivePBRMaps(stCvs, { maxSize: 512, normalStrength: 2.6, minRough: 0.62, maxRough: 0.94, repeat: stuccoTex.repeat });
+        const asPBR = derivePBRMaps(asCvs, { maxSize: 512, normalStrength: 3.4, minRough: 0.60, maxRough: 0.96, repeat: sandstoneAshlarTex.repeat });
+        const grPBR = derivePBRMaps(grCvs, { maxSize: 256, normalStrength: 2.2, minRough: 0.44, maxRough: 0.88, repeat: graniteTex.repeat });
+        const tmPBR = derivePBRMaps(tmCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.46, maxRough: 0.92, repeat: timberTex.repeat });
+        const snPBR = derivePBRMaps(snCvs, { maxSize: 256, normalStrength: 2.0, minRough: 0.82, maxRough: 0.98, repeat: sandTex.repeat });
+        const foPBR = derivePBRMaps(foCvs, { maxSize: 256, normalStrength: 2.8, minRough: 0.72, maxRough: 0.96, repeat: foliageTex.repeat });
+        const muPBR = derivePBRMaps(muCvs, { maxSize: 256, normalStrength: 3.2, minRough: 0.84, maxRough: 0.98, repeat: mulchTex.repeat });
+        const boPBR = derivePBRMaps(boCvs, { maxSize: 256, normalStrength: 3.4, minRough: 0.64, maxRough: 0.96, repeat: boulderTex.repeat });
+
+        return {
+            stuccoTex, stuccoNormal: stPBR.normalMap, stuccoRough: stPBR.roughnessMap,
+            sandstoneAshlarTex, sandstoneNormal: asPBR.normalMap, sandstoneRough: asPBR.roughnessMap,
+            graniteTex, graniteNormal: grPBR.normalMap, graniteRough: grPBR.roughnessMap,
+            timberTex, timberNormal: tmPBR.normalMap, timberRough: tmPBR.roughnessMap,
+            sandTex, sandNormal: snPBR.normalMap, sandRough: snPBR.roughnessMap,
+            foliageTex, foliageNormal: foPBR.normalMap, foliageRough: foPBR.roughnessMap,
+            mulchTex, mulchNormal: muPBR.normalMap, mulchRough: muPBR.roughnessMap,
+            boulderTex, boulderNormal: boPBR.normalMap, boulderRough: boPBR.roughnessMap
+        };
     }
 
     function getArchitecturalTextures() {
@@ -1044,10 +1151,12 @@
         const pillarH = 0.72;
         const pillarCapW = 0.26;
 
-        const { stuccoTex, graniteTex } = getArchitecturalTextures();
-        const wallStucco = stuccoTex.clone();
-        wallStucco.repeat.set(6, 2);
-        wallStucco.needsUpdate = true;
+        const { stuccoTex, stuccoNormal, stuccoRough, graniteTex, graniteNormal, graniteRough } = getArchitecturalTextures();
+        const wallStucco = stuccoTex.clone(); wallStucco.repeat.set(6, 2); wallStucco.needsUpdate = true;
+        const wallNorm = stuccoNormal ? stuccoNormal.clone() : null;
+        if (wallNorm) { wallNorm.repeat.set(6, 2); wallNorm.needsUpdate = true; }
+        const wallRough = stuccoRough ? stuccoRough.clone() : null;
+        if (wallRough) { wallRough.repeat.set(6, 2); wallRough.needsUpdate = true; }
 
         // Convert sRGB hex -> linear so walls never blow out to pure white under day sun + ambient
         const wallColor = new THREE.Color(0xcabfae);
@@ -1057,12 +1166,14 @@
             capColor.convertSRGBToLinear();
         }
         const plasterMat = new THREE.MeshStandardMaterial({
-            map: wallStucco, bumpMap: wallStucco, bumpScale: 0.042,
-            color: wallColor, roughness: 0.91, metalness: 0.0, envMapIntensity: 0.26, fog: false
+            map: wallStucco, normalMap: wallNorm, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: wallRough, roughness: wallRough ? 1.0 : 0.90,
+            color: wallColor, metalness: 0.0, envMapIntensity: 0.28, fog: false
         });
         const copingMat = new THREE.MeshStandardMaterial({
-            map: graniteTex, bumpMap: graniteTex, bumpScale: 0.022,
-            color: capColor, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.28, fog: false
+            map: graniteTex, normalMap: graniteNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: graniteRough, roughness: graniteRough ? 1.0 : 0.84,
+            color: capColor, metalness: 0.06, envMapIntensity: 0.34, fog: false
         });
 
         const wallGeo = new THREE.BoxGeometry(1, wallH, wallThick);
@@ -1163,21 +1274,24 @@
             return c;
         };
 
-        const { sandstoneAshlarTex, graniteTex } = getArchitecturalTextures();
+        const { sandstoneAshlarTex, sandstoneNormal, sandstoneRough, graniteTex, graniteNormal, graniteRough } = getArchitecturalTextures();
         const graniteMat = new THREE.MeshStandardMaterial({
-            map: graniteTex, bumpMap: graniteTex, bumpScale: 0.025,
-            color: toLin(0x4a5360), roughness: 0.88, metalness: 0.06, envMapIntensity: 0.28, fog: false
+            map: graniteTex, normalMap: graniteNormal, normalScale: new THREE.Vector2(0.80, 0.80),
+            roughnessMap: graniteRough, roughness: graniteRough ? 1.0 : 0.86,
+            color: toLin(0x4a5360), metalness: 0.08, envMapIntensity: 0.34, fog: false
         });
         const stoneWallMat = new THREE.MeshStandardMaterial({
-            map: sandstoneAshlarTex, bumpMap: sandstoneAshlarTex, bumpScale: 0.04,
-            color: toLin(0xd9ceb8), roughness: 0.88, metalness: 0.0, envMapIntensity: 0.28, fog: false
+            map: sandstoneAshlarTex, normalMap: sandstoneNormal, normalScale: new THREE.Vector2(1.05, 1.05),
+            roughnessMap: sandstoneRough, roughness: sandstoneRough ? 1.0 : 0.88,
+            color: toLin(0xd9ceb8), metalness: 0.0, envMapIntensity: 0.30, fog: false
         });
         const bronzeBandMat = new THREE.MeshStandardMaterial({
-            color: toLin(0x3a2d21), roughness: 0.55, metalness: 0.35, envMapIntensity: 0.45, fog: false
+            color: toLin(0x3a2d21), roughness: 0.42, metalness: 0.52, envMapIntensity: 0.65, fog: false
         });
         const copingMat = new THREE.MeshStandardMaterial({
-            map: graniteTex, bumpMap: graniteTex, bumpScale: 0.025,
-            color: toLin(0x323b47), roughness: 0.84, metalness: 0.06, envMapIntensity: 0.28, fog: false
+            map: graniteTex, normalMap: graniteNormal, normalScale: new THREE.Vector2(0.80, 0.80),
+            roughnessMap: graniteRough, roughness: graniteRough ? 1.0 : 0.82,
+            color: toLin(0x323b47), metalness: 0.08, envMapIntensity: 0.34, fog: false
         });
         const pierLanternMat = new THREE.MeshStandardMaterial({
             color: 0xfff7dc, emissive: 0xffdf9e, emissiveIntensity: 0.15, roughness: 0.22, fog: false
@@ -1290,51 +1404,70 @@
                         mat.polygonOffsetFactor = -4;
                         mat.polygonOffsetUnits = -8;
                         mat.color.setHex(0xffffff);
-                        mat.roughness = 0.78;
+                        mat.roughness = 0.62;
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.20;
+                        mat.envMapIntensity = 0.28;
+                        if (mat.map && mat.map.image) {
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 1.4, minRough: 0.56, maxRough: 0.82 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.35, 0.35); }
+                        }
                     } else if (mat.name === 'grass') {
                         mat.polygonOffsetFactor = -3;
                         mat.polygonOffsetUnits = -6;
                         mat.color.setHex(0xbac4b4);
                         if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
-                        mat.roughness = 0.96;
                         mat.metalness = 0.0;
                         mat.envMapIntensity = 0.14;
-                        if (mat.map) { mat.bumpMap = mat.map; mat.bumpScale = 0.035; }
+                        if (mat.map && mat.map.image) {
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.84, maxRough: 0.98 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.90, 0.90); }
+                            if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                        }
                     } else if (mat.name === 'material') {
                         mat.polygonOffsetFactor = -3;
                         mat.polygonOffsetUnits = -6;
                         mat.color.setHex(0xffffff);
-                        mat.roughness = 0.85;
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.25;
-                        if (mat.map) { mat.bumpMap = mat.map; mat.bumpScale = 0.025; }
+                        mat.envMapIntensity = 0.30;
+                        if (mat.map && mat.map.image) {
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.8, minRough: 0.64, maxRough: 0.95 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.90, 0.90); }
+                            if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                        }
                     } else if (mat.name === 'bord') {
                         mat.polygonOffsetFactor = -2;
                         mat.polygonOffsetUnits = -4;
                         mat.color.setHex(0xffffff);
-                        mat.roughness = 0.82;
                         mat.metalness = 0.0;
-                        mat.envMapIntensity = 0.25;
-                        if (mat.map) { mat.bumpMap = mat.map; mat.bumpScale = 0.022; }
+                        mat.envMapIntensity = 0.30;
+                        if (mat.map && mat.map.image) {
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.62, maxRough: 0.94 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                            if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                        }
                     } else if (mat.name === 'RoadClear') {
                         mat.polygonOffsetFactor = -2;
                         mat.polygonOffsetUnits = -4;
                         mat.color.setHex(0xffffff);
-                        mat.roughness = 0.72;
-                        mat.metalness = 0.04;
-                        mat.envMapIntensity = 0.45;
-                        if (mat.map) { mat.bumpMap = mat.map; mat.bumpScale = 0.028; }
+                        mat.metalness = 0.05;
+                        mat.envMapIntensity = 0.65;
+                        if (mat.map && mat.map.image) {
+                            const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.48, maxRough: 0.90 });
+                            if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                            if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                        }
                     } else {
                         mat.polygonOffsetFactor = -1;
                         mat.polygonOffsetUnits = -2;
                         if (mat.name === 'Road') {
                             mat.color.setHex(0xffffff);
-                            mat.roughness = 0.72;
-                            mat.metalness = 0.04;
-                            mat.envMapIntensity = 0.45;
-                            if (mat.map) { mat.bumpMap = mat.map; mat.bumpScale = 0.028; }
+                            mat.metalness = 0.05;
+                            mat.envMapIntensity = 0.65;
+                            if (mat.map && mat.map.image) {
+                                const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.6, minRough: 0.48, maxRough: 0.90 });
+                                if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
+                                if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                            }
                         }
                     }
                     if (mat.map) {
@@ -1528,10 +1661,12 @@
         });
         if (!items.length) return;
 
-        const { paverTex } = getParkTextures();
-        const apronTex = paverTex.clone();
-        apronTex.repeat.set(3.2, 2.4);
-        apronTex.needsUpdate = true;
+        const { paverTex, paverNormal, paverRough } = getParkTextures();
+        const apronTex = paverTex.clone(); apronTex.repeat.set(3.2, 2.4); apronTex.needsUpdate = true;
+        const apronNorm = paverNormal ? paverNormal.clone() : null;
+        if (apronNorm) { apronNorm.repeat.set(3.2, 2.4); apronNorm.needsUpdate = true; }
+        const apronRough = paverRough ? paverRough.clone() : null;
+        if (apronRough) { apronRough.repeat.set(3.2, 2.4); apronRough.needsUpdate = true; }
         const kerbColor = new THREE.Color(0x9b9588);
         const stoneColor = new THREE.Color(0xe6dfd3);
         if (THREE.sRGBEncoding && kerbColor.convertSRGBToLinear) {
@@ -1539,12 +1674,13 @@
             stoneColor.convertSRGBToLinear();
         }
         const kerbMat = new THREE.MeshStandardMaterial({
-            color: kerbColor, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.22,
+            color: kerbColor, roughness: 0.86, metalness: 0.0, envMapIntensity: 0.25,
             fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6
         });
         const stoneMat = new THREE.MeshStandardMaterial({
-            map: apronTex, bumpMap: apronTex, bumpScale: 0.028, color: stoneColor,
-            roughness: 0.86, metalness: 0.0, envMapIntensity: 0.25,
+            map: apronTex, normalMap: apronNorm, normalScale: new THREE.Vector2(0.95, 0.95),
+            roughnessMap: apronRough, roughness: apronRough ? 1.0 : 0.86,
+            color: stoneColor, metalness: 0.0, envMapIntensity: 0.30,
             fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
         });
 
@@ -1688,7 +1824,17 @@
         roofTex.repeat.set(3, 2);
         if (THREE.sRGBEncoding) roofTex.encoding = THREE.sRGBEncoding;
 
-        return { paverTex, epdmTex, pondTex, roofTex };
+        const paverPBR = derivePBRMaps(paverCvs, { maxSize: 512, normalStrength: 3.0, minRough: 0.56, maxRough: 0.94, repeat: paverTex.repeat });
+        const epdmPBR = derivePBRMaps(epdmCvs, { maxSize: 256, normalStrength: 2.0, minRough: 0.80, maxRough: 0.96, repeat: epdmTex.repeat });
+        const pondPBR = derivePBRMaps(pondCvs, { maxSize: 256, normalStrength: 1.8, minRough: 0.05, maxRough: 0.14 });
+        const roofPBR = derivePBRMaps(roofCvs, { maxSize: 256, normalStrength: 3.2, minRough: 0.56, maxRough: 0.92, repeat: roofTex.repeat });
+
+        return {
+            paverTex, paverNormal: paverPBR.normalMap, paverRough: paverPBR.roughnessMap,
+            epdmTex, epdmNormal: epdmPBR.normalMap, epdmRough: epdmPBR.roughnessMap,
+            pondTex, pondNormal: pondPBR.normalMap,
+            roofTex, roofNormal: roofPBR.normalMap, roofRough: roofPBR.roughnessMap
+        };
     }
 
     let _cachedParkTextures = null;
@@ -1702,28 +1848,51 @@
         lawnGroup.name = 'ParkGreenLawns';
         layoutWorldGroup.add(lawnGroup);
 
-        const { paverTex, epdmTex, pondTex } = getParkTextures();
-        const { timberTex, graniteTex, stuccoTex } = getArchitecturalTextures();
+        const { paverTex, paverNormal, paverRough, epdmTex, epdmNormal, epdmRough, pondTex, pondNormal } = getParkTextures();
+        const { timberTex, timberNormal, timberRough, graniteTex, graniteNormal, graniteRough, stuccoTex, stuccoNormal, stuccoRough } = getArchitecturalTextures();
         const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
         paverTex.anisotropy = maxAniso;
         epdmTex.anisotropy = maxAniso;
 
-        const kerbMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.88, envMapIntensity: 0.22, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
-        const stoneMat = new THREE.MeshStandardMaterial({ map: paverTex, bumpMap: paverTex, bumpScale: 0.025, color: 0xf4efe6, roughness: 0.84, envMapIntensity: 0.26, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
+        const kerbMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.88, envMapIntensity: 0.24, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+        const stoneMat = new THREE.MeshStandardMaterial({
+            map: paverTex, normalMap: paverNormal, normalScale: new THREE.Vector2(0.95, 0.95),
+            roughnessMap: paverRough, roughness: paverRough ? 1.0 : 0.84,
+            color: 0xf4efe6, envMapIntensity: 0.30, fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10
+        });
         const playKerbMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88, envMapIntensity: 0.22, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
-        const playMat = new THREE.MeshStandardMaterial({ map: epdmTex, bumpMap: epdmTex, bumpScale: 0.022, color: 0xffffff, roughness: 0.90, envMapIntensity: 0.18, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+        const playMat = new THREE.MeshStandardMaterial({
+            map: epdmTex, normalMap: epdmNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: epdmRough, roughness: epdmRough ? 1.0 : 0.90,
+            color: 0xffffff, envMapIntensity: 0.20, fog: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12
+        });
         const sandboxDeckMat = new THREE.MeshStandardMaterial({ color: 0x8d755a, roughness: 0.90, envMapIntensity: 0.18, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
-        const pondRimMat = new THREE.MeshStandardMaterial({ map: graniteTex, bumpMap: graniteTex, bumpScale: 0.022, color: 0x737b86, roughness: 0.86, envMapIntensity: 0.25, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
-        const pondInnerRimMat = new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: stuccoTex, bumpScale: 0.02, color: 0xd0c8b9, roughness: 0.82, envMapIntensity: 0.26, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+        const pondRimMat = new THREE.MeshStandardMaterial({
+            map: graniteTex, normalMap: graniteNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: graniteRough, roughness: graniteRough ? 1.0 : 0.86,
+            color: 0x737b86, envMapIntensity: 0.30, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6
+        });
+        const pondInnerRimMat = new THREE.MeshStandardMaterial({
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.65, 0.65),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.82,
+            color: 0xd0c8b9, envMapIntensity: 0.28, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+        });
         const pondWaterMat = new THREE.MeshStandardMaterial({
-            map: pondTex, color: 0xdff5ff, roughness: 0.08, metalness: 0.18, envMapIntensity: 1.35,
+            map: pondTex, normalMap: pondNormal, normalScale: new THREE.Vector2(0.50, 0.50),
+            color: 0xdff5ff, roughness: 0.06, metalness: 0.18, envMapIntensity: 1.40,
             fog: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10
         });
-        const deckWoodTex = timberTex.clone();
-        deckWoodTex.repeat.set(1.5, 1.0);
-        deckWoodTex.needsUpdate = true;
-        const timberDeckMat = new THREE.MeshStandardMaterial({ map: deckWoodTex, bumpMap: deckWoodTex, bumpScale: 0.03, color: 0xe6d4be, roughness: 0.76, envMapIntensity: 0.28, fog: false });
-        const deckRailMat = new THREE.MeshStandardMaterial({ color: 0x3b2413, roughness: 0.68, envMapIntensity: 0.26, fog: false });
+        const deckWoodTex = timberTex.clone(); deckWoodTex.repeat.set(1.5, 1.0); deckWoodTex.needsUpdate = true;
+        const deckWoodNorm = timberNormal ? timberNormal.clone() : null;
+        if (deckWoodNorm) { deckWoodNorm.repeat.set(1.5, 1.0); deckWoodNorm.needsUpdate = true; }
+        const deckWoodRough = timberRough ? timberRough.clone() : null;
+        if (deckWoodRough) { deckWoodRough.repeat.set(1.5, 1.0); deckWoodRough.needsUpdate = true; }
+        const timberDeckMat = new THREE.MeshStandardMaterial({
+            map: deckWoodTex, normalMap: deckWoodNorm, normalScale: new THREE.Vector2(0.95, 0.95),
+            roughnessMap: deckWoodRough, roughness: deckWoodRough ? 1.0 : 0.74,
+            color: 0xe6d4be, envMapIntensity: 0.34, fog: false
+        });
+        const deckRailMat = new THREE.MeshStandardMaterial({ color: 0x3b2413, roughness: 0.62, envMapIntensity: 0.30, fog: false });
 
         function addFlatDisc(mat, x, z, radius, y = 0.028, segs = 28) {
             const m = new THREE.Mesh(new THREE.CircleGeometry(radius, segs), mat);
@@ -1867,24 +2036,27 @@
         parent.add(polish);
 
         // Shared materials & geometries (GPU-instanced for 60fps across mobile/tablet/PC!)
-        const { foliageTex, mulchTex, boulderTex, stuccoTex } = getArchitecturalTextures();
+        const { foliageTex, foliageNormal, foliageRough, mulchTex, mulchNormal, mulchRough, boulderTex, boulderNormal, boulderRough, stuccoTex, stuccoNormal, stuccoRough } = getArchitecturalTextures();
         const mulchGeo = new THREE.CircleGeometry(1.0, 14);
         const mulchMat = new THREE.MeshStandardMaterial({
-            map: mulchTex, bumpMap: mulchTex, bumpScale: 0.03,
-            color: 0xffffff, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.14,
+            map: mulchTex, normalMap: mulchNormal, normalScale: new THREE.Vector2(1.0, 1.0),
+            roughnessMap: mulchRough, roughness: mulchRough ? 1.0 : 0.96,
+            color: 0xffffff, metalness: 0.0, envMapIntensity: 0.14,
             fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6
         });
         const hedgeGeo = new THREE.DodecahedronGeometry(0.28, 1);
         const hedgeMat = new THREE.MeshStandardMaterial({
-            map: foliageTex, bumpMap: foliageTex, bumpScale: 0.035,
-            color: 0xffffff, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.18, fog: false
+            map: foliageTex, normalMap: foliageNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.92,
+            color: 0xffffff, metalness: 0.0, envMapIntensity: 0.20, fog: false
         });
         const flowerGeo = new THREE.DodecahedronGeometry(0.085, 0);
-        const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.0, envMapIntensity: 0.22, fog: false });
+        const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.68, metalness: 0.0, envMapIntensity: 0.24, fog: false });
         const rockGeo = new THREE.DodecahedronGeometry(0.36, 0);
         const rockMat = new THREE.MeshStandardMaterial({
-            map: boulderTex, bumpMap: boulderTex, bumpScale: 0.04,
-            color: 0xbcbeb9, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.22, fog: false
+            map: boulderTex, normalMap: boulderNormal, normalScale: new THREE.Vector2(1.1, 1.1),
+            roughnessMap: boulderRough, roughness: boulderRough ? 1.0 : 0.92,
+            color: 0xbcbeb9, metalness: 0.0, envMapIntensity: 0.26, fog: false
         });
         const lilyGeo = new THREE.CircleGeometry(0.22, 12);
         const lilyColor = new THREE.Color(0x1f6b3a);
@@ -2061,8 +2233,9 @@
         const fStoneCol = new THREE.Color(0xd5cec2);
         if (THREE.sRGBEncoding && fStoneCol.convertSRGBToLinear) fStoneCol.convertSRGBToLinear();
         const fStoneMat = new THREE.MeshStandardMaterial({
-            map: stuccoTex, bumpMap: stuccoTex, bumpScale: 0.025,
-            color: fStoneCol, roughness: 0.78, metalness: 0.04, envMapIntensity: 0.28, fog: false
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.78,
+            color: fStoneCol, metalness: 0.04, envMapIntensity: 0.32, fog: false
         });
         const fBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.24, 16), fStoneMat);
         fBase.position.y = 0.12;
@@ -2103,8 +2276,9 @@
         const urnBushCol = new THREE.Color(0x3a6e3e);
         if (THREE.sRGBEncoding && urnBushCol.convertSRGBToLinear) urnBushCol.convertSRGBToLinear();
         const urnBushMat = new THREE.MeshStandardMaterial({
-            map: foliageTex, bumpMap: foliageTex, bumpScale: 0.03,
-            color: urnBushCol, roughness: 0.90, envMapIntensity: 0.18, fog: false
+            map: foliageTex, normalMap: foliageNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.90,
+            color: urnBushCol, envMapIntensity: 0.20, fog: false
         });
         makeInst(urnBaseGeo, fStoneMat, urnLocations, 'ParkPlanterUrns', (inst, [x, z], i) => {
             inst.setMatrixAt(i, metricPropMatrix(new THREE.Vector3(x, 0.14, z), 0, 1));
@@ -2124,16 +2298,32 @@
         playGroup.name = 'ParkPlayEquipment';
         parent.add(playGroup);
 
-        const { roofTex } = getParkTextures();
-        const { timberTex, stuccoTex, sandTex } = getArchitecturalTextures();
-        const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.38, metalness: 0.62, envMapIntensity: 0.65 });
-        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, envMapIntensity: 0.35 });
-        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.42, envMapIntensity: 0.35 });
-        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.32, envMapIntensity: 0.42 });
-        const woodMat = new THREE.MeshStandardMaterial({ map: timberTex, bumpMap: timberTex, bumpScale: 0.025, color: 0xe2ceb8, roughness: 0.78, envMapIntensity: 0.26 });
-        const stoneBaseMat = new THREE.MeshStandardMaterial({ map: stuccoTex, bumpMap: stuccoTex, bumpScale: 0.025, color: 0xd6cfc2, roughness: 0.85, envMapIntensity: 0.26 });
-        const sandMat = new THREE.MeshStandardMaterial({ map: sandTex, bumpMap: sandTex, bumpScale: 0.02, color: 0xffffff, roughness: 0.95, envMapIntensity: 0.16 });
-        const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, bumpMap: roofTex, bumpScale: 0.03, color: 0xffffff, roughness: 0.70, envMapIntensity: 0.24 });
+        const { roofTex, roofNormal, roofRough } = getParkTextures();
+        const { timberTex, timberNormal, timberRough, stuccoTex, stuccoNormal, stuccoRough, sandTex, sandNormal, sandRough } = getArchitecturalTextures();
+        const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.36, metalness: 0.68, envMapIntensity: 0.75 });
+        const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38, envMapIntensity: 0.42 });
+        const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, envMapIntensity: 0.42 });
+        const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.28, envMapIntensity: 0.48 });
+        const woodMat = new THREE.MeshStandardMaterial({
+            map: timberTex, normalMap: timberNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: timberRough, roughness: timberRough ? 1.0 : 0.76,
+            color: 0xe2ceb8, envMapIntensity: 0.32
+        });
+        const stoneBaseMat = new THREE.MeshStandardMaterial({
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.84,
+            color: 0xd6cfc2, envMapIntensity: 0.30
+        });
+        const sandMat = new THREE.MeshStandardMaterial({
+            map: sandTex, normalMap: sandNormal, normalScale: new THREE.Vector2(0.80, 0.80),
+            roughnessMap: sandRough, roughness: sandRough ? 1.0 : 0.95,
+            color: 0xffffff, envMapIntensity: 0.18
+        });
+        const roofMat = new THREE.MeshStandardMaterial({
+            map: roofTex, normalMap: roofNormal, normalScale: new THREE.Vector2(1.0, 1.0),
+            roughnessMap: roofRough, roughness: roofRough ? 1.0 : 0.70,
+            color: 0xffffff, envMapIntensity: 0.30
+        });
         const bronzeFinialMat = new THREE.MeshStandardMaterial({ color: 0xc29546, roughness: 0.28, metalness: 0.82, envMapIntensity: 0.95 });
         const lanternGlowMat = new THREE.MeshStandardMaterial({
             color: 0xfff7dc, emissive: 0xffdf9e, emissiveIntensity: 0.25, roughness: 0.2
@@ -2354,112 +2544,199 @@
     }
 
     /**
-     * Build the standalone Avatar 3 Entrance Arch (pure architectural model: no roads/trees).
-     * Matches the sweeping asymmetrical white ribbon, wood-slatted soffit, warm recessed LEDs,
-     * sandstone guard cabin with corner glass window, orange boom barriers, ASPIREALTY
-     * rooftop lettering, and official AVATAR 3 logo on the cabin facade.
+     * Build the reference-exact Avatar 3 Entrance Arch (1:1 twin of the user's photo):
+     * wide sweeping 2.25:1 white stucco ribbon, deep walnut trim, ribbed teak-wood soffit tunnel
+     * with 6 warm pot-lights, hollow glowing travertine guard cabin with corner wrap-around glass
+     * + desk/officer/plant + sconce + planter wall, flush 3D dimensional ASPIREALTY channel letters,
+     * prominent official AVATAR 3 logo, orange boom barriers, speed breaker, white zebra bars,
+     * and cobalt-blue / white entrance kerbstones.
      */
     function createEntranceArchTextures() {
-        // 1. Warm teak wood-slat soffit texture
+        const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+        const wrapTex = (cvs, rx = 1, ry = 1) => {
+            const t = new THREE.CanvasTexture(cvs);
+            t.wrapS = THREE.RepeatWrapping;
+            t.wrapT = THREE.RepeatWrapping;
+            t.repeat.set(rx, ry);
+            t.anisotropy = maxAniso;
+            if (THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
+            t.needsUpdate = true;
+            return t;
+        };
+
+        // 1. Rich warm golden-teak wood-slat soffit texture (20 slats w/ deep shadow grooves) + 3-map PBR
         const woodCvs = document.createElement('canvas');
         woodCvs.width = 512; woodCvs.height = 512;
         const wctx = woodCvs.getContext('2d');
-        wctx.fillStyle = '#5f3b1e';
+        wctx.fillStyle = '#261306';
         wctx.fillRect(0, 0, 512, 512);
-        const slatCount = 16;
+        const slatCount = 20;
         const slatH = 512 / slatCount;
         for (let i = 0; i < slatCount; i++) {
             const y = i * slatH;
-            const shade = (i % 3 === 0) ? 10 : (i % 2 === 0 ? -6 : 2);
-            wctx.fillStyle = `rgb(${150 + shade}, ${99 + Math.round(shade * 0.7)}, ${56 + Math.round(shade * 0.4)})`;
-            wctx.fillRect(0, y + 3, 512, slatH - 6);
-            wctx.fillStyle = 'rgba(42,22,8,0.55)';
-            wctx.fillRect(0, y, 512, 3);
-            wctx.fillStyle = 'rgba(255,215,170,0.12)';
-            wctx.fillRect(0, y + 3, 512, 2);
-            // Subtle longitudinal wood grain lines
-            for (let g = 0; g < 4; g++) {
-                wctx.fillStyle = `rgba(70,38,14,${0.10 + (g % 2) * 0.06})`;
-                wctx.fillRect(0, y + 6 + g * 6, 512, 1.5);
+            const d = ((i * 7) % 5) - 2;
+            const r = Math.min(234, Math.max(194, 214 + d * 7));
+            const g = Math.min(176, Math.max(132, 154 + d * 6));
+            const b = Math.min(112, Math.max(70, 90 + d * 4));
+            wctx.fillStyle = `rgb(${r},${g},${b})`;
+            wctx.fillRect(0, y + 3.5, 512, slatH - 6.0);
+            // Dark recessed shadow groove + subtle warm bevel edge highlight
+            wctx.fillStyle = 'rgba(28,12,4,0.82)';
+            wctx.fillRect(0, y, 512, 3.2);
+            wctx.fillStyle = 'rgba(255,228,186,0.28)';
+            wctx.fillRect(0, y + 3.5, 512, 2.0);
+            for (let k = 0; k < 5; k++) {
+                wctx.fillStyle = `rgba(82,42,14,${(0.10 + (k % 2) * 0.06).toFixed(2)})`;
+                wctx.fillRect(0, y + 6 + k * 3.4, 512, 1.2);
             }
         }
-        const woodTex = new THREE.CanvasTexture(woodCvs);
-        woodTex.wrapS = THREE.RepeatWrapping;
-        woodTex.wrapT = THREE.RepeatWrapping;
-        woodTex.repeat.set(3, 1);
-        if (THREE.sRGBEncoding) woodTex.encoding = THREE.sRGBEncoding;
+        const woodTex = wrapTex(woodCvs, 3, 1);
+        const woodPBR = derivePBRMaps(woodCvs, { maxSize: 512, normalStrength: 3.4, minRough: 0.46, maxRough: 0.94, repeat: woodTex.repeat });
 
-        // 2. Warm beige travertine sandstone cabin texture with subtle top cove glow
+        // 2. Warm honey-crema travertine sandstone cabin texture with soft golden top cove glow + 3-map PBR
         const stoneCvs = document.createElement('canvas');
         stoneCvs.width = 512; stoneCvs.height = 512;
         const sctx = stoneCvs.getContext('2d');
         const grad = sctx.createLinearGradient(0, 0, 0, 512);
-        grad.addColorStop(0, '#f3dfbe');
-        grad.addColorStop(0.25, '#e2c7a0');
-        grad.addColorStop(1, '#cfa97b');
+        grad.addColorStop(0.00, '#ffe8b4');
+        grad.addColorStop(0.16, '#f6d8a2');
+        grad.addColorStop(0.55, '#e8c790');
+        grad.addColorStop(1.00, '#d8b279');
         sctx.fillStyle = grad;
         sctx.fillRect(0, 0, 512, 512);
+        // Subtle warm golden cove wash near top & right outer arch edge
+        const coveWash = sctx.createRadialGradient(256, 36, 30, 256, 60, 290);
+        coveWash.addColorStop(0.0, 'rgba(255, 224, 148, 0.45)');
+        coveWash.addColorStop(0.55, 'rgba(255, 206, 118, 0.16)');
+        coveWash.addColorStop(1.0, 'rgba(255, 196, 100, 0)');
+        sctx.fillStyle = coveWash;
+        sctx.fillRect(0, 0, 512, 320);
         for (let y = 0; y < 512; y += 64) {
-            sctx.fillStyle = 'rgba(130, 96, 58, 0.10)';
+            sctx.fillStyle = 'rgba(115, 82, 46, 0.16)';
             sctx.fillRect(0, y, 512, 2);
+            sctx.fillStyle = 'rgba(255, 248, 232, 0.18)';
+            sctx.fillRect(0, y + 2, 512, 1.5);
         }
-        for (let i = 0; i < 65; i++) {
+        for (let i = 0; i < 140; i++) {
             const ry = (i * 41) % 512;
             const rx = (i * 89) % 512;
-            const rw = 40 + (i * 23) % 140;
-            sctx.fillStyle = (i % 2 === 0) ? 'rgba(255,244,225,0.12)' : 'rgba(138,100,60,0.08)';
-            sctx.fillRect(rx, ry, rw, 3);
+            const rw = 34 + (i * 23) % 130;
+            sctx.fillStyle = (i % 2 === 0) ? 'rgba(255,246,228,0.14)' : 'rgba(128,92,52,0.09)';
+            sctx.fillRect(rx, ry, rw, 2 + (i % 2));
         }
-        const stoneTex = new THREE.CanvasTexture(stoneCvs);
-        if (THREE.sRGBEncoding) stoneTex.encoding = THREE.sRGBEncoding;
+        const stoneTex = wrapTex(stoneCvs, 1, 1);
+        const stonePBR = derivePBRMaps(stoneCvs, { maxSize: 512, normalStrength: 2.2, minRough: 0.62, maxRough: 0.92, repeat: stoneTex.repeat });
 
-        // 3. ASPIREALTY rooftop signage texture (crisp transparent PNG-style canvas)
+        // 3. High-DPI ASPIREALTY solid architectural channel-letter texture (2048x320, no white halo!)
         const brandCvs = document.createElement('canvas');
-        brandCvs.width = 1024; brandCvs.height = 192;
+        brandCvs.width = 2048; brandCvs.height = 320;
         const bctx = brandCvs.getContext('2d');
-        bctx.clearRect(0, 0, 1024, 192);
-        bctx.font = 'bold 138px Georgia, "Times New Roman", serif';
-        bctx.textBaseline = 'middle';
+        bctx.clearRect(0, 0, 2048, 320);
+        bctx.font = 'bold 258px Georgia, "Times New Roman", serif';
+        bctx.textBaseline = 'alphabetic';
         bctx.textAlign = 'left';
         const parts = [
-            { text: 'ASPI', color: '#0c2c6e' },
-            { text: 'RE', color: '#1b8fd6' },
-            { text: 'ALTY', color: '#0c2c6e' }
+            { text: 'ASPI', color: '#0b296d' },
+            { text: 'RE', color: '#1b94db' },
+            { text: 'ALTY', color: '#0b296d' }
         ];
         const totalW = parts.reduce((sum, p) => sum + bctx.measureText(p.text).width, 0);
-        let cx = (1024 - totalW) / 2;
+        let cx = (2048 - totalW) / 2;
+        const baseY = 266;
         parts.forEach(p => {
-            // Subtle crisp light halo/edge so navy reads sharply from every angle
-            bctx.lineWidth = 4;
-            bctx.strokeStyle = 'rgba(255,255,255,0.65)';
-            bctx.strokeText(p.text, cx, 100);
             bctx.fillStyle = p.color;
-            bctx.fillText(p.text, cx, 100);
+            bctx.fillText(p.text, cx, baseY);
             cx += bctx.measureText(p.text).width;
         });
         const brandTex = new THREE.CanvasTexture(brandCvs);
+        brandTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) brandTex.encoding = THREE.sRGBEncoding;
+        brandTex.needsUpdate = true;
 
-        // 4. Red/white striped boom barrier arm texture
+        // 4. Warm lit security guardroom interior backdrop (512x256)
+        const intCvs = document.createElement('canvas');
+        intCvs.width = 512; intCvs.height = 256;
+        const ictx = intCvs.getContext('2d');
+        const ig = ictx.createLinearGradient(0, 0, 0, 256);
+        ig.addColorStop(0.0, '#ffe3a2');
+        ig.addColorStop(0.45, '#e8bc72');
+        ig.addColorStop(1.0, '#b97e3c');
+        ictx.fillStyle = ig;
+        ictx.fillRect(0, 0, 512, 256);
+        // Subtle vertical walnut feature slat panel behind the guard
+        for (let sx = 30; sx < 200; sx += 18) {
+            ictx.fillStyle = sx % 36 === 0 ? 'rgba(92,52,24,0.34)' : 'rgba(130,78,38,0.22)';
+            ictx.fillRect(sx, 20, 10, 210);
+        }
+        // Subtle framed wall art / monitor glow accent + potted plant hint on right
+        ictx.fillStyle = 'rgba(255,248,220,0.55)';
+        ictx.fillRect(250, 54, 108, 72);
+        ictx.strokeStyle = 'rgba(65,42,20,0.55)';
+        ictx.lineWidth = 6;
+        ictx.strokeRect(250, 54, 108, 72);
+        ictx.fillStyle = 'rgba(52,102,48,0.58)';
+        for (let p = 0; p < 5; p++) {
+            ictx.beginPath();
+            ictx.ellipse(425 + (p - 2) * 14, 162 - Math.abs(p - 2) * 12, 16, 46, (p - 2) * 0.25, 0, Math.PI * 2);
+            ictx.fill();
+        }
+        const cabinInteriorTex = new THREE.CanvasTexture(intCvs);
+        if (THREE.sRGBEncoding) cabinInteriorTex.encoding = THREE.sRGBEncoding;
+
+        // 5. Crisp reflective red/white diagonal boom barrier stripes (512x64) + PBR
         const boomCvs = document.createElement('canvas');
-        boomCvs.width = 256; boomCvs.height = 32;
+        boomCvs.width = 512; boomCvs.height = 64;
         const kctx = boomCvs.getContext('2d');
         kctx.fillStyle = '#f8fafc';
-        kctx.fillRect(0, 0, 256, 32);
+        kctx.fillRect(0, 0, 512, 64);
         kctx.fillStyle = '#dc2626';
-        for (let x = -32; x < 288; x += 32) {
+        for (let x = -64; x < 576; x += 64) {
             kctx.beginPath();
-            kctx.moveTo(x, 32);
-            kctx.lineTo(x + 14, 32);
-            kctx.lineTo(x + 26, 0);
-            kctx.lineTo(x + 12, 0);
-            kctx.closePath();
-            kctx.fill();
+            kctx.moveTo(x, 64); kctx.lineTo(x + 28, 64); kctx.lineTo(x + 52, 0); kctx.lineTo(x + 24, 0);
+            kctx.closePath(); kctx.fill();
         }
         const boomTex = new THREE.CanvasTexture(boomCvs);
+        boomTex.anisotropy = maxAniso;
         if (THREE.sRGBEncoding) boomTex.encoding = THREE.sRGBEncoding;
+        const boomPBR = derivePBRMaps(boomCvs, { maxSize: 256, normalStrength: 0.6, minRough: 0.26, maxRough: 0.44 });
 
-        return { woodTex, stoneTex, brandTex, boomTex };
+        // 6. Alternating safety-yellow & charcoal rubber speed breaker (512x64) + PBR
+        const sbCvs = document.createElement('canvas');
+        sbCvs.width = 512; sbCvs.height = 64;
+        const sbCtx = sbCvs.getContext('2d');
+        for (let i = 0; i < 16; i++) {
+            sbCtx.fillStyle = i % 2 === 0 ? '#1e2228' : '#eab308';
+            sbCtx.fillRect(i * 32, 0, 32, 64);
+            // Molded rubber grip ribs
+            sbCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(60,40,0,0.16)';
+            sbCtx.fillRect(i * 32 + 2, 16, 28, 4);
+            sbCtx.fillRect(i * 32 + 2, 42, 28, 4);
+        }
+        const speedBreakerTex = new THREE.CanvasTexture(sbCvs);
+        speedBreakerTex.anisotropy = maxAniso;
+        if (THREE.sRGBEncoding) speedBreakerTex.encoding = THREE.sRGBEncoding;
+        const sbPBR = derivePBRMaps(sbCvs, { maxSize: 256, normalStrength: 1.8, minRough: 0.62, maxRough: 0.92 });
+
+        // 7. Soft radial warm-amber LED halo glow texture for soffit pot-lights (64x64)
+        const haloCvs = document.createElement('canvas');
+        haloCvs.width = 64; haloCvs.height = 64;
+        const hctx = haloCvs.getContext('2d');
+        const hg = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+        hg.addColorStop(0.0, 'rgba(255, 245, 200, 0.95)');
+        hg.addColorStop(0.32, 'rgba(255, 206, 112, 0.52)');
+        hg.addColorStop(0.7, 'rgba(255, 168, 56, 0.16)');
+        hg.addColorStop(1.0, 'rgba(255, 150, 40, 0.0)');
+        hctx.fillStyle = hg;
+        hctx.fillRect(0, 0, 64, 64);
+        const potHaloTex = new THREE.CanvasTexture(haloCvs);
+
+        return {
+            woodTex, woodNormal: woodPBR.normalMap, woodRough: woodPBR.roughnessMap,
+            stoneTex, stoneNormal: stonePBR.normalMap, stoneRough: stonePBR.roughnessMap,
+            brandTex, cabinInteriorTex, potHaloTex,
+            boomTex, boomNormal: boomPBR.normalMap, boomRough: boomPBR.roughnessMap,
+            speedBreakerTex, sbNormal: sbPBR.normalMap, sbRough: sbPBR.roughnessMap
+        };
     }
 
     function createRibbonGeometry(points2D, thickness, depth, bevel = 0.04) {
@@ -2476,7 +2753,7 @@
             bevelThickness: bevel,
             bevelSize: bevel,
             bevelSegments: 2,
-            curveSegments: 20
+            curveSegments: 24
         });
         geo.translate(0, 0, -depth / 2);
         geo.computeVertexNormals();
@@ -2491,123 +2768,148 @@
         const arch = new THREE.Group();
         arch.name = 'Avatar3EntranceArch';
 
-        const { woodTex, stoneTex, brandTex, boomTex } = createEntranceArchTextures();
-        const { stuccoTex } = getArchitecturalTextures();
-        const archStuccoCol = new THREE.Color(0xebe6dc);
-        if (THREE.sRGBEncoding && archStuccoCol.convertSRGBToLinear) archStuccoCol.convertSRGBToLinear();
+        const {
+            woodTex, woodNormal, woodRough,
+            stoneTex, stoneNormal, stoneRough,
+            brandTex, cabinInteriorTex, potHaloTex,
+            boomTex, boomNormal, boomRough,
+            speedBreakerTex, sbNormal, sbRough
+        } = createEntranceArchTextures();
+        const { stuccoTex, stuccoNormal, stuccoRough, mulchTex, mulchNormal, mulchRough, foliageTex, foliageNormal, foliageRough } = getArchitecturalTextures();
+        const toLin = hex => {
+            const c = new THREE.Color(hex);
+            if (THREE.sRGBEncoding && c.convertSRGBToLinear) c.convertSRGBToLinear();
+            return c;
+        };
 
+        // Full 3-map PBR materials tuned to the reference photograph
         const whiteMat = new THREE.MeshStandardMaterial({
-            map: stuccoTex, bumpMap: stuccoTex, bumpScale: 0.025,
-            color: archStuccoCol, roughness: 0.78, metalness: 0.02, envMapIntensity: 0.35, fog: false
+            map: stuccoTex, normalMap: stuccoNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+            roughnessMap: stuccoRough, roughness: stuccoRough ? 1.0 : 0.72,
+            color: toLin(0xf5f2eb), metalness: 0.02, envMapIntensity: 0.40, fog: false
         });
         const darkTrimMat = new THREE.MeshStandardMaterial({
-            color: 0x4b2f18, roughness: 0.52, metalness: 0.08, envMapIntensity: 0.32, fog: false
+            map: woodTex, normalMap: woodNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+            color: toLin(0x7c4820), emissive: toLin(0x3a1c08), emissiveIntensity: 0.28,
+            roughness: 0.56, metalness: 0.06, envMapIntensity: 0.42, fog: false
         });
         const woodMat = new THREE.MeshStandardMaterial({
-            map: woodTex, bumpMap: woodTex, bumpScale: 0.025, color: 0xffffff, roughness: 0.62, metalness: 0.04, envMapIntensity: 0.28, fog: false
+            map: woodTex, normalMap: woodNormal, normalScale: new THREE.Vector2(1.25, 1.25),
+            roughnessMap: woodRough, roughness: woodRough ? 1.0 : 0.54,
+            color: 0xffffff, emissive: toLin(0xffcb80), emissiveMap: woodTex, emissiveIntensity: 0.62,
+            metalness: 0.04, envMapIntensity: 0.42, fog: false
         });
         const stoneMat = new THREE.MeshStandardMaterial({
-            map: stoneTex, bumpMap: stoneTex, bumpScale: 0.03, color: 0xffffff, roughness: 0.70, metalness: 0.03, envMapIntensity: 0.28, fog: false
+            map: stoneTex, normalMap: stoneNormal, normalScale: new THREE.Vector2(0.90, 0.90),
+            roughnessMap: stoneRough, roughness: stoneRough ? 1.0 : 0.72,
+            color: 0xffffff, metalness: 0.02, envMapIntensity: 0.34, fog: false
         });
         const bronzeMat = new THREE.MeshStandardMaterial({
-            color: 0x2c2017, roughness: 0.32, metalness: 0.68, envMapIntensity: 0.85, fog: false
+            color: toLin(0x261c14), roughness: 0.30, metalness: 0.72, envMapIntensity: 0.90, fog: false
         });
         const glassMat = new THREE.MeshStandardMaterial({
-            color: 0x23384f, roughness: 0.08, metalness: 0.72, envMapIntensity: 1.30,
-            transparent: true, opacity: 0.42, fog: false
+            color: toLin(0xdbeafe), roughness: 0.06, metalness: 0.55, envMapIntensity: 1.40,
+            transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, fog: false
         });
-        const interiorGlowMat = new THREE.MeshBasicMaterial({
-            color: 0xffe9be, fog: false
+        const intWallMat = new THREE.MeshBasicMaterial({
+            map: cabinInteriorTex, toneMapped: false, fog: false
         });
-        const ledMat = new THREE.MeshBasicMaterial({
-            color: 0xfff3cc, fog: false
+        const ledMat = new THREE.MeshStandardMaterial({
+            color: 0xfff8dc, emissive: 0xffd56a, emissiveIntensity: 1.65, roughness: 0.18, toneMapped: false, fog: false
+        });
+        streetLightEmissiveMaterials.push(ledMat);
+        const ledHaloMat = new THREE.MeshBasicMaterial({
+            map: potHaloTex, color: 0xffe4a0, transparent: true, opacity: 0.85,
+            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false
         });
         const orangePedMat = new THREE.MeshStandardMaterial({
-            color: 0xd94f2b, roughness: 0.38, metalness: 0.18, fog: false
+            color: toLin(0xe3502b), roughness: 0.24, metalness: 0.18, envMapIntensity: 0.90, fog: false
         });
         const steelMat = new THREE.MeshStandardMaterial({
-            color: 0xd1d5db, roughness: 0.25, metalness: 0.85, fog: false
+            color: toLin(0xd5dae0), roughness: 0.20, metalness: 0.88, envMapIntensity: 1.15, fog: false
         });
         const boomMat = new THREE.MeshStandardMaterial({
-            map: boomTex, roughness: 0.35, metalness: 0.20, fog: false
+            map: boomTex, normalMap: boomNormal, normalScale: new THREE.Vector2(0.4, 0.4),
+            roughnessMap: boomRough, roughness: boomRough ? 1.0 : 0.34,
+            metalness: 0.15, envMapIntensity: 0.65, fog: false
         });
 
-        // Smooth spline profiles matching the asymmetrical sweeping reference arch
+        // 1. Exact photo-proportioned asymmetrical 2.25:1 spline profile (flat bridge y=4.68 -> crest y=5.42)
         const outerCurve = new THREE.SplineCurve([
-            new THREE.Vector2(-4.55, 0.00),
-            new THREE.Vector2(-4.52, 2.35),
-            new THREE.Vector2(-3.82, 4.32),
-            new THREE.Vector2(-2.25, 5.15),
-            new THREE.Vector2(-0.10, 5.20),
-            new THREE.Vector2(1.85, 5.06),
-            new THREE.Vector2(3.65, 5.75),
-            new THREE.Vector2(5.15, 6.22),
-            new THREE.Vector2(6.35, 5.65),
-            new THREE.Vector2(6.95, 3.65),
-            new THREE.Vector2(6.98, 0.00)
+            new THREE.Vector2(-5.15, 0.00),
+            new THREE.Vector2(-5.42, 1.45),
+            new THREE.Vector2(-5.15, 3.05),
+            new THREE.Vector2(-4.15, 4.25),
+            new THREE.Vector2(-2.65, 4.68),
+            new THREE.Vector2(-0.50, 4.68),
+            new THREE.Vector2(1.55, 4.68),
+            new THREE.Vector2(3.35, 5.15),
+            new THREE.Vector2(4.85, 5.42),
+            new THREE.Vector2(6.08, 4.92),
+            new THREE.Vector2(6.72, 3.15),
+            new THREE.Vector2(6.88, 0.00)
         ]);
         const midTrimCurve = new THREE.SplineCurve([
-            new THREE.Vector2(-4.08, 0.00),
-            new THREE.Vector2(-4.05, 2.25),
-            new THREE.Vector2(-3.40, 3.98),
-            new THREE.Vector2(-2.05, 4.78),
-            new THREE.Vector2(-0.10, 4.86),
-            new THREE.Vector2(1.85, 4.74),
-            new THREE.Vector2(3.65, 5.42),
-            new THREE.Vector2(5.05, 5.84),
-            new THREE.Vector2(5.98, 5.30),
-            new THREE.Vector2(6.50, 3.55),
+            new THREE.Vector2(-4.78, 0.00),
+            new THREE.Vector2(-5.04, 1.42),
+            new THREE.Vector2(-4.78, 2.94),
+            new THREE.Vector2(-3.86, 4.00),
+            new THREE.Vector2(-2.55, 4.35),
+            new THREE.Vector2(-0.50, 4.35),
+            new THREE.Vector2(1.55, 4.35),
+            new THREE.Vector2(3.35, 4.82),
+            new THREE.Vector2(4.82, 5.08),
+            new THREE.Vector2(5.82, 4.60),
+            new THREE.Vector2(6.38, 3.05),
             new THREE.Vector2(6.52, 0.00)
         ]);
         const innerCurve = new THREE.SplineCurve([
-            new THREE.Vector2(-3.42, 0.00),
-            new THREE.Vector2(-3.40, 2.08),
-            new THREE.Vector2(-2.85, 3.65),
-            new THREE.Vector2(-1.75, 4.46),
-            new THREE.Vector2(-0.10, 4.56),
-            new THREE.Vector2(1.85, 4.44),
-            new THREE.Vector2(3.60, 5.06),
-            new THREE.Vector2(4.92, 5.44),
-            new THREE.Vector2(5.68, 4.95),
-            new THREE.Vector2(6.16, 3.45),
-            new THREE.Vector2(6.18, 0.00)
+            new THREE.Vector2(-4.48, 0.00),
+            new THREE.Vector2(-4.72, 1.38),
+            new THREE.Vector2(-4.45, 2.82),
+            new THREE.Vector2(-3.58, 3.78),
+            new THREE.Vector2(-2.45, 4.08),
+            new THREE.Vector2(-0.50, 4.08),
+            new THREE.Vector2(1.55, 4.08),
+            new THREE.Vector2(3.30, 4.54),
+            new THREE.Vector2(4.78, 4.80),
+            new THREE.Vector2(5.62, 4.36),
+            new THREE.Vector2(6.14, 2.96),
+            new THREE.Vector2(6.28, 0.00)
         ]);
 
-        const outerPts = outerCurve.getPoints(48).map(v => [v.x, v.y]);
-        const midPts = midTrimCurve.getPoints(48).map(v => [v.x, v.y]);
-        const innerPts = innerCurve.getPoints(48).map(v => [v.x, v.y]);
+        const outerPts = outerCurve.getPoints(64).map(v => [v.x, v.y]);
+        const midPts = midTrimCurve.getPoints(64).map(v => [v.x, v.y]);
+        const innerPts = innerCurve.getPoints(64).map(v => [v.x, v.y]);
 
-        const ARCH_DEPTH = 2.40;
+        const ARCH_DEPTH = 3.15;
 
-        // 1. Crisp white outer shell ribbon
-        const outerShellGeo = createRibbonGeometry({ outer: outerPts, inner: midPts }, 0.45, ARCH_DEPTH, 0.04);
+        // Crisp white stucco outer ribbon
+        const outerShellGeo = createRibbonGeometry({ outer: outerPts, inner: midPts }, 0.34, ARCH_DEPTH, 0.04);
         const outerShell = new THREE.Mesh(outerShellGeo, whiteMat);
         outerShell.name = 'ArchWhiteShell';
         outerShell.castShadow = true;
         outerShell.receiveShadow = true;
         arch.add(outerShell);
 
-        // 2. Dark walnut recessed trim band between white ribbon and wood slats
-        const trimGeo = createRibbonGeometry({ outer: midPts, inner: innerPts }, 0.25, ARCH_DEPTH - 0.16, 0.02);
+        // Recessed dark walnut fascia trim band
+        const trimGeo = createRibbonGeometry({ outer: midPts, inner: innerPts }, 0.26, ARCH_DEPTH - 0.14, 0.02);
         const trimMesh = new THREE.Mesh(trimGeo, darkTrimMat);
         trimMesh.name = 'ArchWalnutTrim';
-        trimMesh.castShadow = false;
         trimMesh.receiveShadow = true;
         arch.add(trimMesh);
 
-        // 3. Wood-slatted curved inner soffit lining
+        // Deep ribbed teak-wood curved inner soffit tunnel
         const soffitGeo = new THREE.BufferGeometry();
-        const sPos = [];
-        const sUv = [];
-        const sIdx = [];
-        const halfD = (ARCH_DEPTH - 0.24) / 2;
-        const innerVecs = innerCurve.getPoints(48);
+        const sPos = [], sUv = [], sIdx = [];
+        const halfD = (ARCH_DEPTH - 0.22) / 2;
+        const innerVecs = innerCurve.getPoints(64);
         let arcLen = 0;
         for (let i = 0; i < innerVecs.length; i++) {
             const p = innerVecs[i];
             if (i > 0) arcLen += p.distanceTo(innerVecs[i - 1]);
             sPos.push(p.x, p.y, -halfD, p.x, p.y, halfD);
-            const u = arcLen / 4.0;
+            const u = arcLen / 3.8;
             sUv.push(u, 0, u, 1);
             if (i < innerVecs.length - 1) {
                 const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3;
@@ -2618,147 +2920,326 @@
         soffitGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
         soffitGeo.setIndex(sIdx);
         soffitGeo.computeVertexNormals();
-        const woodSoffit = new THREE.Mesh(soffitGeo, woodMat.clone());
-        woodSoffit.material.side = THREE.DoubleSide;
+        const soffitMat = woodMat.clone();
+        soffitMat.side = THREE.DoubleSide;
+        const woodSoffit = new THREE.Mesh(soffitGeo, soffitMat);
         woodSoffit.name = 'ArchWoodSoffit';
         arch.add(woodSoffit);
 
-        // 4. Six recessed warm LED downlights on the wood soffit (3 pairs over road)
-        const ledXs = [-1.55, 0.15, 1.85];
-        const ledGeo = new THREE.CircleGeometry(0.11, 14);
-        ledXs.forEach(lx => {
-            const t = (lx - (-3.42)) / (6.18 - (-3.42));
-            const pt = innerCurve.getPoint(Math.min(0.68, Math.max(0.24, t + 0.08)));
-            [-0.56, 0.56].forEach(lz => {
+        const sampleInnerY = xVal => {
+            let bestY = 4.08, bestD = Infinity;
+            for (const v of innerVecs) {
+                if (v.y < 3.0) continue;
+                const dd = Math.abs(v.x - xVal);
+                if (dd < bestD) { bestD = dd; bestY = v.y; }
+            }
+            return bestY;
+        };
+
+        // 2. Six recessed warm LED pot-lights seated cleanly below the exact curved wood soffit height
+        const potTrimGeo = new THREE.RingGeometry(0.088, 0.130, 18);
+        const ledGeo = new THREE.CircleGeometry(0.090, 18);
+        const haloGeo = new THREE.PlaneGeometry(0.72, 0.72);
+        [-1.70, -0.05, 1.55].forEach(lx => {
+            const sy = sampleInnerY(lx);
+            [-0.74, 0.74].forEach(lz => {
+                const bezel = new THREE.Mesh(potTrimGeo, bronzeMat);
+                bezel.rotation.x = Math.PI / 2;
+                bezel.position.set(lx, sy - 0.016, lz);
+                arch.add(bezel);
                 const led = new THREE.Mesh(ledGeo, ledMat);
                 led.rotation.x = Math.PI / 2;
-                led.position.set(lx, pt.y - 0.04, lz);
+                led.position.set(lx, sy - 0.022, lz);
                 arch.add(led);
+                const halo = new THREE.Mesh(haloGeo, ledHaloMat);
+                halo.rotation.x = Math.PI / 2;
+                halo.position.set(lx, sy - 0.032, lz);
+                arch.add(halo);
             });
         });
 
-        // 5. Right-side Sandstone Security / Guard Cabin tucked cleanly under the arch crest
+        // 3. Hollow Warm-Glowing Travertine Guard Cabin contoured cleanly beneath the arch crest
         const cabinGroup = new THREE.Group();
         cabinGroup.name = 'ArchGuardCabin';
-        const cabX = 4.66;
-        const cabW = 3.00;
-        const cabD = 2.08;
-        const cabH = 5.12;
+        const cabX = 4.72;
+        const cabW = 2.72;
+        const cabD = 2.44;
+        const cabLeft = cabX - cabW / 2;   // 3.36
+        const cabRight = cabX + cabW / 2;  // 6.08
 
-        // Solid sandstone main block (matches the soffit interior)
-        const cabBody = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, cabD), stoneMat);
-        cabBody.position.set(cabX, cabH / 2, 0);
-        cabBody.castShadow = true;
-        cabBody.receiveShadow = true;
-        cabinGroup.add(cabBody);
+        // Lower solid travertine knee-wall (y = 0..0.96)
+        const cabLower = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.96, cabD), stoneMat);
+        cabLower.position.set(cabX, 0.48, 0);
+        cabLower.castShadow = true;
+        cabLower.receiveShadow = true;
+        cabinGroup.add(cabLower);
 
-        // Upper warm cove accent bar beneath arch curve over cabin front & back
-        const coveGeo = new THREE.BoxGeometry(cabW - 0.25, 0.07, 0.08);
-        [-cabD / 2 - 0.02, cabD / 2 + 0.02].forEach(cz => {
-            const cove = new THREE.Mesh(coveGeo, ledMat);
-            cove.position.set(cabX, cabH - 0.12, cz);
+        // Contoured upper travertine logo facade following innerCurve + 0.06 (zero poke, zero gap!)
+        const upperShape = new THREE.Shape();
+        upperShape.moveTo(cabLeft, 2.34);
+        upperShape.lineTo(cabRight, 2.34);
+        for (let i = 0; i <= 20; i++) {
+            const x = cabRight - (i / 20) * (cabRight - cabLeft);
+            upperShape.lineTo(x, sampleInnerY(x) + 0.06);
+        }
+        upperShape.closePath();
+        const upperGeo = new THREE.ExtrudeGeometry(upperShape, { depth: cabD, bevelEnabled: false });
+        upperGeo.translate(0, 0, -cabD / 2);
+        upperGeo.computeVertexNormals();
+        // Normalize UVs cleanly across the cabin upper facade so travertine courses stay crisp
+        const uvAttr = upperGeo.attributes.uv;
+        const posAttr = upperGeo.attributes.position;
+        for (let i = 0; i < posAttr.count; i++) {
+            uvAttr.setXY(i, (posAttr.getX(i) - cabLeft) / cabW, (posAttr.getY(i) - 2.34) / 2.5);
+        }
+        uvAttr.needsUpdate = true;
+        const cabUpper = new THREE.Mesh(upperGeo, stoneMat);
+        cabUpper.castShadow = true;
+        cabUpper.receiveShadow = true;
+        cabinGroup.add(cabUpper);
+
+        // Curved warm golden cove LED strip tucked along the exact arch soffit contour above the cabin (front & back)
+        const covePts = [];
+        for (let i = 0; i <= 16; i++) {
+            const cxVal = cabLeft + 0.08 + (i / 16) * (cabW - 0.16);
+            covePts.push(new THREE.Vector3(cxVal, sampleInnerY(cxVal) - 0.025, 0));
+        }
+        const coveCurve = new THREE.CatmullRomCurve3(covePts);
+        const coveTubeGeo = new THREE.TubeGeometry(coveCurve, 20, 0.026, 6, false);
+        [-cabD / 2 - 0.015, cabD / 2 + 0.015].forEach(cz => {
+            const cove = new THREE.Mesh(coveTubeGeo, ledMat);
+            cove.position.z = cz;
             cabinGroup.add(cove);
         });
 
-        // Wrap-around dark-bronze framed corner guard window (y = 1.05..2.50)
-        const winY = 1.78, winH = 1.42;
-        const backGlow = new THREE.Mesh(new THREE.BoxGeometry(cabW - 0.16, winH - 0.10, cabD + 0.005), interiorGlowMat);
-        backGlow.position.set(cabX, winY, 0);
-        cabinGroup.add(backGlow);
+        // Hollow illuminated guardroom interior (y = 0.96 .. 2.34)
+        const floorMat = new THREE.MeshStandardMaterial({ color: toLin(0xb8a388), roughness: 0.72, fog: false });
+        const intFloor = new THREE.Mesh(new THREE.BoxGeometry(cabW - 0.16, 0.06, cabD - 0.16), floorMat);
+        intFloor.position.set(cabX, 0.97, 0);
+        cabinGroup.add(intFloor);
+        const intCeil = new THREE.Mesh(new THREE.BoxGeometry(cabW - 0.16, 0.06, cabD - 0.16), new THREE.MeshBasicMaterial({ color: 0xffe4a6, toneMapped: false, fog: false }));
+        intCeil.position.set(cabX, 2.31, 0);
+        cabinGroup.add(intCeil);
+        // Right solid interior wall with warm backlit room backdrop texture (visible from front, side & rear!)
+        const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.38, cabD - 0.12), stoneMat);
+        rightWall.position.set(cabRight - 0.08, 1.65, 0);
+        cabinGroup.add(rightWall);
+        const intBackdropR = new THREE.Mesh(new THREE.PlaneGeometry(cabD - 0.22, 1.30), intWallMat);
+        intBackdropR.rotation.y = -Math.PI / 2;
+        intBackdropR.position.set(cabRight - 0.17, 1.65, 0);
+        cabinGroup.add(intBackdropR);
+        // Center partial interior partition (gives warm glowing depth from both front & back!)
+        const intPart = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.34, 1.30), intWallMat);
+        intPart.position.set(cabX + 0.06, 1.65, 0);
+        cabinGroup.add(intPart);
+        const intPartBack = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.34, 1.30), intWallMat);
+        intPartBack.rotation.y = Math.PI;
+        intPartBack.position.set(cabX + 0.06, 1.65, -0.01);
+        cabinGroup.add(intPartBack);
 
-        const desk = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.09, 0.18), darkTrimMat);
-        desk.position.set(cabX - 0.10, winY - 0.42, cabD / 2 + 0.02);
+        // Dark-walnut reception counter desk, monitor & tasteful security officer silhouette
+        const desk = new THREE.Mesh(new THREE.BoxGeometry(cabW - 0.44, 0.08, cabD - 0.60), darkTrimMat);
+        desk.position.set(cabX - 0.06, 1.18, 0);
         cabinGroup.add(desk);
-        const deskBack = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.09, 0.18), darkTrimMat);
-        deskBack.position.set(cabX - 0.10, winY - 0.42, -cabD / 2 - 0.02);
-        cabinGroup.add(deskBack);
+        const monitorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.5, fog: false });
+        const mon = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.04), monitorMat);
+        mon.position.set(cabX - 0.42, 1.34, 0.52);
+        cabinGroup.add(mon);
+        // Officer seated behind desk (visible from both front & rear!)
+        const shirtMat = new THREE.MeshStandardMaterial({ color: toLin(0x8aa8ce), roughness: 0.78, fog: false });
+        const skinMat = new THREE.MeshStandardMaterial({ color: toLin(0xc89670), roughness: 0.72, fog: false });
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.85, fog: false });
+        const addOfficer = oz => {
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.24), shirtMat);
+            torso.position.set(cabX + 0.28, 1.44, oz);
+            cabinGroup.add(torso);
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), skinMat);
+            head.position.set(cabX + 0.28, 1.82, oz);
+            cabinGroup.add(head);
+            const hair = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+            hair.position.set(cabX + 0.28, 1.84, oz);
+            cabinGroup.add(hair);
+        };
+        addOfficer(0.46);
+        addOfficer(-0.46);
 
-        // Dark bronze window frames & mullions (front, road-facing left, and back)
-        const winGlassFront = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.28, winH - 0.14), glassMat);
-        winGlassFront.position.set(cabX, winY, cabD / 2 + 0.015);
+        // Warm under-sill LED strip wrapping front, road-facing left, and back
+        const sillLedFB = new THREE.BoxGeometry(cabW - 0.04, 0.045, 0.05);
+        [cabD / 2 + 0.015, -cabD / 2 - 0.015].forEach(sz => {
+            const sl = new THREE.Mesh(sillLedFB, ledMat);
+            sl.position.set(cabX, 0.94, sz);
+            cabinGroup.add(sl);
+        });
+        const sillLedL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, cabD), ledMat);
+        sillLedL.position.set(cabLeft - 0.015, 0.94, 0);
+        cabinGroup.add(sillLedL);
+
+        // Corner wrap-around clear reflective glass (no center bar blocking view!)
+        const winY = 1.65, winH = 1.38;
+        const winGlassFront = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.16, winH - 0.08), glassMat);
+        winGlassFront.position.set(cabX, winY, cabD / 2 + 0.012);
         cabinGroup.add(winGlassFront);
-
-        const winGlassBack = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.28, winH - 0.14), glassMat);
+        const winGlassBack = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.16, winH - 0.08), glassMat);
         winGlassBack.rotation.y = Math.PI;
-        winGlassBack.position.set(cabX, winY, -cabD / 2 - 0.015);
+        winGlassBack.position.set(cabX, winY, -cabD / 2 - 0.012);
         cabinGroup.add(winGlassBack);
-
-        const winGlassSide = new THREE.Mesh(new THREE.PlaneGeometry(cabD - 0.22, winH - 0.14), glassMat);
+        const winGlassSide = new THREE.Mesh(new THREE.PlaneGeometry(cabD - 0.10, winH - 0.08), glassMat);
         winGlassSide.rotation.y = -Math.PI / 2;
-        winGlassSide.position.set(cabX - cabW / 2 - 0.015, winY, 0);
+        winGlassSide.position.set(cabLeft - 0.012, winY, 0);
         cabinGroup.add(winGlassSide);
 
+        // Slim dark-bronze perimeter frame bars (corner post + jambs + head + sill)
         const addFrameBar = (w, h, d, x, y, z) => {
             const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bronzeMat);
             bar.position.set(x, y, z);
             cabinGroup.add(bar);
         };
-        // Top & bottom window sill frames (front & back)
-        [cabD / 2 + 0.025, -cabD / 2 - 0.025].forEach(fz => {
-            addFrameBar(cabW - 0.18, 0.10, 0.09, cabX, winY + winH / 2, fz);
-            addFrameBar(cabW - 0.18, 0.10, 0.09, cabX, winY - winH / 2, fz);
-            addFrameBar(0.09, winH, 0.09, cabX - cabW / 2 + 0.10, winY, fz);
-            addFrameBar(0.09, winH, 0.09, cabX + cabW / 2 - 0.10, winY, fz);
-            addFrameBar(0.06, winH, 0.06, cabX + 0.05, winY, fz);
+        [cabD / 2 + 0.02, -cabD / 2 - 0.02].forEach(fz => {
+            addFrameBar(cabW, 0.075, 0.08, cabX, winY + winH / 2, fz);
+            addFrameBar(cabW, 0.075, 0.08, cabX, winY - winH / 2, fz);
+            addFrameBar(0.075, winH + 0.04, 0.08, cabLeft + 0.02, winY, fz);
+            addFrameBar(0.075, winH + 0.04, 0.08, cabRight - 0.04, winY, fz);
+            // Exterior architectural wall sconce on right pilaster (with warm top/bottom LED glow)
+            addFrameBar(0.11, 0.28, 0.10, cabRight - 0.16, 1.66, fz + Math.sign(fz) * 0.05);
+            const scL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.08), ledMat);
+            scL.position.set(cabRight - 0.16, 1.81, fz + Math.sign(fz) * 0.05);
+            cabinGroup.add(scL);
+            const scB = scL.clone(); scB.position.y = 1.51; cabinGroup.add(scB);
         });
-        // Small wall sconce light on right exterior side of cabin
-        addFrameBar(0.14, 0.30, 0.12, cabX + cabW / 2 - 0.36, 1.80, cabD / 2 + 0.05);
+        addFrameBar(0.08, 0.075, cabD, cabLeft + 0.01, winY + winH / 2, 0);
+        addFrameBar(0.08, 0.075, cabD, cabLeft + 0.01, winY - winH / 2, 0);
         arch.add(cabinGroup);
 
-        // 6. Dual Orange Boom Barrier Pedestals + Red/White Striped Arms
+        // Low travertine planter knee-wall anchoring the right arch shoulder cleanly to the perimeter wall
+        const planterWall = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.60, 0.96), stoneMat);
+        planterWall.position.set(7.35, 0.30, 0.52);
+        planterWall.castShadow = true;
+        planterWall.receiveShadow = true;
+        arch.add(planterWall);
+        const planterCap = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.07, 1.04), whiteMat);
+        planterCap.position.set(7.35, 0.635, 0.52);
+        arch.add(planterCap);
+        const pMulch = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.50, 0.80),
+            new THREE.MeshStandardMaterial({ map: mulchTex, normalMap: mulchNormal, roughnessMap: mulchRough, roughness: mulchRough ? 1.0 : 0.96, fog: false })
+        );
+        pMulch.rotation.x = -Math.PI / 2;
+        pMulch.position.set(7.35, 0.61, 0.52);
+        arch.add(pMulch);
+        const pLeafMat = new THREE.MeshStandardMaterial({ map: foliageTex, normalMap: foliageNormal, roughnessMap: foliageRough, roughness: foliageRough ? 1.0 : 0.90, color: toLin(0x2f6d34), fog: false });
+        const pFlowerMagenta = new THREE.MeshStandardMaterial({ color: toLin(0xa21caf), roughness: 0.62, fog: false });
+        const pFlowerRed = new THREE.MeshStandardMaterial({ color: toLin(0xdc2626), roughness: 0.62, fog: false });
+        [[6.76, 0.44, 0.32], [7.18, 0.64, 0.38], [7.62, 0.46, 0.34], [7.96, 0.56, 0.36], [7.02, 0.28, 0.28], [7.48, 0.26, 0.30]].forEach(([px, pz, rad], idx) => {
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), pLeafMat);
+            bush.scale.set(1.18, 0.92, 1.06);
+            bush.position.set(px, 0.68 + rad * 0.65, pz);
+            arch.add(bush);
+            const flMat = idx % 2 === 0 ? pFlowerMagenta : pFlowerRed;
+            const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.115, 0), flMat);
+            fl.position.set(px + (idx % 2 === 0 ? -0.06 : 0.08), 0.72 + rad * 1.18, pz + 0.09);
+            arch.add(fl);
+            const fl2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), flMat);
+            fl2.position.set(px + 0.11, 0.68 + rad * 0.92, pz - 0.06);
+            arch.add(fl2);
+        });
+
+        // 4. Dual Glossy Terracotta-Orange Boom Barrier Pedestals + Red/White Striped Arms
         const addBoomBarrier = (px, dir) => {
             const bGrp = new THREE.Group();
-            bGrp.position.set(px, 0, 0.62);
-
-            const ped = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.96, 0.32), orangePedMat);
-            ped.position.y = 0.48;
+            bGrp.position.set(px, 0, 0.76);
+            const ped = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.88, 0.28), orangePedMat);
+            ped.position.y = 0.44;
             ped.castShadow = true;
             ped.receiveShadow = true;
             bGrp.add(ped);
-
-            const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.14, 16), steelMat);
+            const band = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.06, 0.29), new THREE.MeshBasicMaterial({ color: 0xf8fafc, fog: false }));
+            band.position.y = 0.14;
+            bGrp.add(band);
+            const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 16), steelMat);
             hub.rotation.x = Math.PI / 2;
-            hub.position.set(0, 0.78, 0.14);
+            hub.position.set(0, 0.74, 0.12);
             bGrp.add(hub);
-
-            // Welcoming open angle (~33°) so the 1.78m Fortuner passes cleanly underneath (> 2.15m clearance)
+            // Welcoming open angle (~21°) clearing the 1.78m Fortuner cleanly underneath (>2.1m!)
             const armPivot = new THREE.Group();
-            armPivot.position.set(0, 0.78, 0.16);
-            armPivot.rotation.z = dir * 0.58;
-            const armLen = 2.65;
-            const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.09, 0.06), boomMat);
+            armPivot.position.set(0, 0.74, 0.15);
+            armPivot.rotation.z = dir * 0.36;
+            const armLen = 2.55;
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.08, 0.055), boomMat);
             arm.position.set(dir * (armLen / 2 - 0.08), 0, 0);
             arm.castShadow = true;
             armPivot.add(arm);
             bGrp.add(armPivot);
             arch.add(bGrp);
         };
-        addBoomBarrier(-3.08, 1);
-        addBoomBarrier(2.96, -1);
+        addBoomBarrier(-3.02, 1);
+        addBoomBarrier(2.48, -1);
 
-        // 7. ASPIREALTY Rooftop Signage (crisp floating lettering on thin standoffs, matching reference!)
+        // 5. Integrated Entrance Threshold: Speed Breaker, White Zebra Bars & Cobalt-Blue/White Kerbs
+        const sbMat = new THREE.MeshStandardMaterial({
+            map: speedBreakerTex, normalMap: sbNormal, normalScale: new THREE.Vector2(0.8, 0.8),
+            roughnessMap: sbRough, roughness: sbRough ? 1.0 : 0.78,
+            metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false
+        });
+        const speedBreaker = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.05, 0.42), sbMat);
+        speedBreaker.position.set(-0.28, 0.032, 0.92);
+        speedBreaker.receiveShadow = true;
+        arch.add(speedBreaker);
+
+        const zebraMat = new THREE.MeshStandardMaterial({
+            color: toLin(0xf0eee8), roughness: 0.72, metalness: 0.0,
+            polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10, fog: false
+        });
+        for (let i = 0; i < 6; i++) {
+            const zx = -2.12 + i * 0.84;
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.014, 1.15), zebraMat);
+            bar.position.set(zx, 0.018, 1.85);
+            bar.receiveShadow = true;
+            arch.add(bar);
+        }
+
+        const kerbBlueMat = new THREE.MeshStandardMaterial({ color: toLin(0x1663c7), roughness: 0.58, metalness: 0.04, envMapIntensity: 0.35, fog: false });
+        const kerbWhiteMat = new THREE.MeshStandardMaterial({ color: toLin(0xf1f5f9), roughness: 0.62, metalness: 0.02, envMapIntensity: 0.35, fog: false });
+        [-2.74, 2.18].forEach(kx => {
+            for (let k = 0; k < 8; k++) {
+                const seg = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.14, 0.52), k % 2 === 0 ? kerbBlueMat : kerbWhiteMat);
+                seg.position.set(kx, 0.075, -0.75 + k * 0.54);
+                seg.receiveShadow = true;
+                arch.add(seg);
+            }
+        });
+
+        // 6. Flush 3D Dimensional ASPIREALTY Channel Letters seated near front & rear roof bevel edges (zero lip clipping!)
         const brandGroup = new THREE.Group();
         brandGroup.name = 'ArchAspirealtySign';
-        const signW = 4.90, signH = 0.90;
-        const signMat = new THREE.MeshBasicMaterial({
-            map: brandTex, transparent: true, alphaTest: 0.12, side: THREE.FrontSide, fog: false, toneMapped: false
+        const signW = 4.15, signH = 0.76, signX = -0.62;
+        const bridgeTopY = Math.max(
+            ...outerPts.filter(([px]) => px >= signX - signW / 2 && px <= signX + signW / 2).map(([, py]) => py)
+        ) + 0.04; // include outerShell 0.04 bevel height
+        // Brand canvas baseline is at 266/320 from top (= 0.16875 from bottom); clear front lip from eye level!
+        const signY = bridgeTopY + signH * (0.5 - 0.16875) + 0.032;
+        const faceMat = new THREE.MeshBasicMaterial({
+            map: brandTex, transparent: true, alphaTest: 0.25, side: THREE.FrontSide, fog: false, toneMapped: false
         });
-        const signFront = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
-        signFront.position.set(-0.22, 5.66, 0.04);
-        brandGroup.add(signFront);
-        const signBack = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
-        signBack.rotation.y = Math.PI;
-        signBack.position.set(-0.22, 5.66, -0.04);
-        brandGroup.add(signBack);
-        // Clean slim vertical standoffs connecting lettering solidly onto the white arch ribbon
-        [-1.95, -0.75, 0.45, 1.55].forEach(sx => {
-            const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.05), bronzeMat);
-            post.position.set(sx, 5.20, 0);
-            brandGroup.add(post);
+        const depthMat = new THREE.MeshBasicMaterial({
+            map: brandTex, color: 0x061a44, transparent: true, alphaTest: 0.25, side: THREE.FrontSide, fog: false, toneMapped: false
+        });
+        // Mount 3D-extruded channel letters cleanly at BOTH front & rear outer edges (rotated to face outward!)
+        [1.48, -1.48].forEach(baseZ => {
+            const outDir = baseZ > 0 ? 1 : -1;
+            [-0.03, 0.0, 0.03].forEach(dz => {
+                const slice = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), depthMat);
+                if (outDir < 0) slice.rotation.y = Math.PI;
+                slice.position.set(signX, signY, baseZ + outDir * (0.015 + dz));
+                brandGroup.add(slice);
+            });
+            const face = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), faceMat);
+            if (outDir < 0) face.rotation.y = Math.PI;
+            face.position.set(signX, signY, baseZ + outDir * 0.060);
+            brandGroup.add(face);
         });
         arch.add(brandGroup);
 
-        // 8. Official AVATAR 3 Logo mounted perfectly on the upper front & back guard cabin facade
+        // 7. Prominent Official AVATAR 3 Emblem centered cleanly inside the travertine cabin facade
         const logoLoader = new THREE.TextureLoader();
         logoLoader.load('assets/avatar3-schematic-logo.png', tex => {
             tex.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
@@ -2766,30 +3247,42 @@
             const logoMat = new THREE.MeshBasicMaterial({
                 map: tex, transparent: true, alphaTest: 0.04, side: THREE.FrontSide, fog: false, toneMapped: false
             });
-            const logoW = 1.98, logoH = 1.92;
+            const shadowMat = new THREE.MeshBasicMaterial({
+                map: tex, color: 0x3b2612, transparent: true, opacity: 0.26, alphaTest: 0.06, side: THREE.FrontSide, depthWrite: false, fog: false
+            });
+            const logoW = 1.72, logoH = 1.72;
+            const logoY = 3.44;
+
+            const shFront = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), shadowMat);
+            shFront.position.set(cabX + 0.025, logoY - 0.025, cabD / 2 + 0.020);
+            cabinGroup.add(shFront);
             const logoFront = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), logoMat);
-            logoFront.position.set(cabX, 3.68, cabD / 2 + 0.04);
+            logoFront.position.set(cabX, logoY, cabD / 2 + 0.045);
             logoFront.name = 'ArchAvatar3LogoFront';
             cabinGroup.add(logoFront);
 
+            const shBack = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), shadowMat);
+            shBack.rotation.y = Math.PI;
+            shBack.position.set(cabX - 0.025, logoY - 0.025, -cabD / 2 - 0.020);
+            cabinGroup.add(shBack);
             const logoBack = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), logoMat);
             logoBack.rotation.y = Math.PI;
-            logoBack.position.set(cabX, 3.68, -cabD / 2 - 0.04);
+            logoBack.position.set(cabX, logoY, -cabD / 2 - 0.045);
             logoBack.name = 'ArchAvatar3LogoBack';
             cabinGroup.add(logoBack);
         });
 
-        // Position arch centered cleanly on the perimeter gate midpoint across the Diagonal East Entrance Avenue
+        // Position centered cleanly on the perimeter gate midpoint across the Diagonal East Entrance Avenue
         const diagX = 89.2;
         const diagZ = -5.18;
         const diagYaw = Math.atan2(24.71, 48.0);
         const ux = Math.cos(diagYaw), uz = -Math.sin(diagYaw);
         arch.position.set(diagX, 0.05, diagZ);
         arch.rotation.y = Math.atan2(ux, uz);
-        // True architectural scale (0.68 -> 15.2m span, 8.2m tall, 8.68m clear opening, 1.03m boom pedestals)
+        // True architectural scale (0.66 -> 15.6m span, 6.94m peak height, 9.6m clear road opening)
         const sxInv = 1 / Math.max(calibration.width, 0.01);
         const szInv = 1 / Math.max(calibration.depth, 0.01);
-        arch.scale.set(0.68 * sxInv, 0.68, 0.68 * szInv);
+        arch.scale.set(0.66 * sxInv, 0.66, 0.66 * szInv);
         layoutWorldGroup.add(arch);
         if (renderer) renderer.shadowMap.needsUpdate = true;
     }
@@ -3178,11 +3671,13 @@
                 mat.map.needsUpdate = true;
             }
             if (isWater) {
+                const { pondNormal } = getParkTextures();
                 mat.color.setHex(0x109cc4);
                 if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
-                mat.roughness = 0.08;
-                mat.metalness = 0.14;
-                mat.envMapIntensity = 1.25;
+                if (pondNormal) { mat.normalMap = pondNormal; mat.normalScale = new THREE.Vector2(0.45, 0.45); }
+                mat.roughness = 0.06;
+                mat.metalness = 0.16;
+                mat.envMapIntensity = 1.40;
                 mat.transparent = true;
                 mat.opacity = 0.94;
                 mat.depthWrite = true;
@@ -3205,9 +3700,9 @@
             } else if (isGlass) {
                 mat.color.setHex(isFar && farVillaPalette[matName] ? farVillaPalette[matName] : 0x22364a);
                 if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
-                mat.roughness = isFar ? 0.90 : 0.08;
-                mat.metalness = isFar ? 0.0 : 0.72;
-                mat.envMapIntensity = isFar ? 0.12 : 1.35;
+                mat.roughness = isFar ? 0.90 : 0.06;
+                mat.metalness = isFar ? 0.0 : 0.78;
+                mat.envMapIntensity = isFar ? 0.12 : 1.45;
                 mat.side = THREE.DoubleSide;
             } else if (isFar) {
                 if (farVillaPalette[matName]) {
@@ -3220,17 +3715,20 @@
                 mat.side = THREE.FrontSide;
             } else {
                 if (metalMatSet.has(matName)) {
-                    mat.roughness = 0.34;
-                    mat.metalness = 0.68;
-                    mat.envMapIntensity = 0.95;
+                    mat.roughness = 0.28;
+                    mat.metalness = 0.78;
+                    mat.envMapIntensity = 1.10;
                 } else {
-                    if (mat.map) {
-                        mat.bumpMap = mat.map;
-                        mat.bumpScale = 0.032;
+                    if (mat.map && mat.map.image) {
+                        const pbr = derivePBRMaps(mat.map.image, { maxSize: 256, normalStrength: 2.4, minRough: 0.56, maxRough: 0.92 });
+                        if (pbr.normalMap) { mat.normalMap = pbr.normalMap; mat.normalScale = new THREE.Vector2(0.75, 0.75); }
+                        if (pbr.roughnessMap) { mat.roughnessMap = pbr.roughnessMap; mat.roughness = 1.0; }
+                        else { mat.roughness = 0.84; }
+                    } else {
+                        mat.roughness = 0.84;
                     }
-                    mat.roughness = 0.84;
                     mat.metalness = 0.0;
-                    mat.envMapIntensity = 0.32;
+                    mat.envMapIntensity = 0.42;
                 }
                 mat.side = THREE.FrontSide;
             }
