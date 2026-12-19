@@ -75,28 +75,30 @@ def main():
     # Step 2: EXACT straight surveyor boundary polygon (zero wavy 2D tree blobs!)
     # Open strictly across the East Entrance Arch at px (2126, 626) <-> (2160, 682)!
     perim_before_gate = [
-        (300, 112),    # Park-4 NW corner (flush top & west)
-        (520, 114),    # Plot 206 top
-        (910, 124),    # Plot 190 NE corner
-        (912, 344),    # Plot 187 SE inner corner
-        (1080, 368),   # Above Plot 137
-        (1255, 386),   # Above Plot 117
-        (1455, 390),   # Above Plot 97
-        (1686, 384),   # NE corner above Plot 76 road
-        (1686, 855),   # East V7 road edge meeting diagonal avenue NORTH asphalt edge!
+        (300, 110),    # Park-4 NW corner (flush top & west)
+        (520, 112),    # Plot 206 top
+        (912, 122),    # Plot 190 NE corner
+        (912, 300),    # Plot 187 SE corner — clears H1 / Curve A outer curb cleanly!
+        (986, 312),    # Sweeps cleanly north of Curve A asphalt & Fortuner route beside Plot 156!
+        (1022, 336),   # Smooth outer corner framing Plot 137 / V3 curve
+        (1084, 362),   # Above Plot 137
+        (1255, 381),   # Above Plot 117
+        (1455, 384),   # Above Plot 97
+        (1692, 378),   # NE corner above Plot 76 road (generous shoulder for V7_N!)
+        (1692, 852),   # East V7 road edge meeting diagonal avenue NORTH asphalt edge!
         (2126, 626),   # Diagonal avenue north edge meeting Entrance Arch guard cabin
     ]
     perim_after_gate = [
         (2158, 678),   # Diagonal avenue south edge meeting Entrance Arch left leg
         (2166, 796),   # Park-1 SE corner (clean crisp cut!)
-        (1685, 1042),  # South edge of diagonal plots 1..6 meeting south east road
-        (1685, 1168),  # SE corner east of Plot 7
-        (1560, 1200),  # Below Plot 7/16
-        (1380, 1248),  # Below Plot 17/28
-        (1222, 1288),  # Southmost corner below Plot 42/29
-        (1062, 1266),  # Below Plot 55/43
-        (918, 1239),   # Below Plot 62/56
-        (815, 1200),   # Park-2 SE corner
+        (1690, 1044),  # South edge of diagonal plots 1..6 meeting south east road
+        (1690, 1172),  # SE corner east of Plot 7 (generous shoulder for V7_S!)
+        (1560, 1205),  # Below Plot 7/16
+        (1380, 1254),  # Below Plot 17/28
+        (1222, 1296),  # Southmost corner below Plot 42/29 (generous shoulder for V4_S!)
+        (1062, 1272),  # Below Plot 55/43
+        (918, 1244),   # Below Plot 62/56
+        (815, 1202),   # Park-2 SE corner
         (748, 1118),   # Park-2 SW clean straight facet
         (676, 1030),   # Park-2 W clean straight facet
         (634, 940),    # Park-2 NW clean edge
@@ -104,8 +106,8 @@ def main():
         (590, 740),    # Park-3 SW straight edge
         (524, 560),    # Park-3 mid-west straight edge
         (468, 396),    # Park-3 NW straight edge near H1 west gate
-        (424, 300),    # Below Park-4 south edge
-        (300, 112),    # Close straight back to Park-4 NW corner
+        (414, 300),    # Below Park-4 south edge (clear of H1_W road!)
+        (300, 110),    # Close straight back to Park-4 NW corner
     ]
 
     # Mask polygon closes across the diagonal entrance road end

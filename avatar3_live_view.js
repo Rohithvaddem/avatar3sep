@@ -801,16 +801,16 @@
         });
         streetLightEmissiveMaterials.push(pierLanternMat);
 
-        const plinthH = 0.38, panelH = 1.16, bandH = 0.13, capH = 0.14;
+        const plinthH = 0.22, panelH = 0.68, bandH = 0.08, capH = 0.08;
         const plinthY = 0.02 + plinthH / 2;
         const panelY = 0.02 + plinthH + panelH / 2;
-        const bandY = 0.02 + plinthH + panelH - 0.22;
+        const bandY = 0.02 + plinthH + panelH - 0.14;
         const capY = 0.02 + plinthH + panelH + capH / 2;
 
-        const plinthInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, plinthH, 0.36), graniteMat, runs.length);
-        const panelInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, panelH, 0.24), stoneWallMat, runs.length);
-        const bandInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, bandH, 0.28), bronzeBandMat, runs.length);
-        const capInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, capH, 0.40), copingMat, runs.length);
+        const plinthInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, plinthH, 0.22), graniteMat, runs.length);
+        const panelInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, panelH, 0.14), stoneWallMat, runs.length);
+        const bandInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, bandH, 0.17), bronzeBandMat, runs.length);
+        const capInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, capH, 0.24), copingMat, runs.length);
         plinthInst.name = 'PerimeterGranitePlinth';
         panelInst.name = 'PerimeterWallPanels';
         bandInst.name = 'PerimeterBronzeBand';
@@ -834,10 +834,10 @@
             const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
             q.setFromAxisAngle(_yAxis, yaw);
 
-            p.set(mx, plinthY, mz); s.set(len + 0.18, 1, 1); m.compose(p, q, s); plinthInst.setMatrixAt(idx, m);
-            p.set(mx, panelY, mz);  s.set(len + 0.06, 1, 1); m.compose(p, q, s); panelInst.setMatrixAt(idx, m);
-            p.set(mx, bandY, mz);   s.set(len + 0.08, 1, 1); m.compose(p, q, s); bandInst.setMatrixAt(idx, m);
-            p.set(mx, capY, mz);    s.set(len + 0.22, 1, 1); m.compose(p, q, s); capInst.setMatrixAt(idx, m);
+            p.set(mx, plinthY, mz); s.set(len + 0.12, 1, 1); m.compose(p, q, s); plinthInst.setMatrixAt(idx, m);
+            p.set(mx, panelY, mz);  s.set(len + 0.04, 1, 1); m.compose(p, q, s); panelInst.setMatrixAt(idx, m);
+            p.set(mx, bandY, mz);   s.set(len + 0.05, 1, 1); m.compose(p, q, s); bandInst.setMatrixAt(idx, m);
+            p.set(mx, capY, mz);    s.set(len + 0.14, 1, 1); m.compose(p, q, s); capInst.setMatrixAt(idx, m);
 
             const nPiers = Math.max(1, Math.round(len / 7.0));
             for (let i = 0; i <= nPiers; i++) {
@@ -854,11 +854,11 @@
 
         const piers = Array.from(pierMap.values());
         if (piers.length) {
-            const pierH = 2.02;
-            const pierInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, pierH, 0.56), stoneWallMat, piers.length);
-            const pierBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.66, 0.42, 0.66), graniteMat, piers.length);
-            const pierCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.70, 0.14, 0.70), copingMat, piers.length);
-            const lanternInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 8), pierLanternMat, piers.length);
+            const pierH = 1.14;
+            const pierInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, pierH, 0.34), stoneWallMat, piers.length);
+            const pierBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.40, 0.24, 0.40), graniteMat, piers.length);
+            const pierCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.09, 0.42), copingMat, piers.length);
+            const lanternInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.075, 0.09, 0.18, 8), pierLanternMat, piers.length);
             pierInst.name = 'PerimeterPiers';
             pierBaseInst.name = 'PerimeterPierBases';
             pierCapInst.name = 'PerimeterPierCaps';
@@ -868,9 +868,9 @@
             s.set(1, 1, 1);
             piers.forEach(([px, pz], i) => {
                 p.set(px, 0.02 + pierH / 2, pz);            m.compose(p, q, s); pierInst.setMatrixAt(i, m);
-                p.set(px, 0.02 + 0.21, pz);                 m.compose(p, q, s); pierBaseInst.setMatrixAt(i, m);
-                p.set(px, 0.02 + pierH + 0.07, pz);         m.compose(p, q, s); pierCapInst.setMatrixAt(i, m);
-                p.set(px, 0.02 + pierH + 0.27, pz);         m.compose(p, q, s); lanternInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + 0.12, pz);                 m.compose(p, q, s); pierBaseInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + pierH + 0.045, pz);        m.compose(p, q, s); pierCapInst.setMatrixAt(i, m);
+                p.set(px, 0.02 + pierH + 0.18, pz);         m.compose(p, q, s); lanternInst.setMatrixAt(i, m);
             });
             [pierInst, pierBaseInst, pierCapInst, lanternInst].forEach(inst => {
                 inst.receiveShadow = true;
