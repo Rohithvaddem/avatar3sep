@@ -248,39 +248,40 @@
      * Create sleek, minimal architectural plot number micro-pills (dot + number)
      */
     function createPlotNumberSprite(plotNo, hexColor) {
-        // High-DPI 2x POT canvas (256x128) + trilinear mipmaps: WebGL1/2 safe & razor-sharp at every zoom.
+        // High-DPI 2x POT canvas (256x128): pure white pill, bold status-color rim,
+        // and large dark navy numerals for unmistakable readability at every zoom level.
         const canvas = document.createElement('canvas');
         canvas.width = 256;
         canvas.height = 128;
         const ctx = canvas.getContext('2d');
+        const accent = hexColor || '#1E8A4C';
 
-        // Sleek high-contrast dark pill with crisp hairline rim and status dot
+        // Crisp subtle shadow for instant separation over roofs, lawns, and roads
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.42)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 3;
         ctx.beginPath();
-        ctx.roundRect(10, 22, 236, 84, 42);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.roundRect(14, 16, 228, 92, 46);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
+        ctx.restore();
+
+        // Bold status-colored outline
+        ctx.beginPath();
+        ctx.roundRect(14, 16, 228, 92, 46);
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = accent;
         ctx.stroke();
 
+        // Bold high-contrast plot number filling the pill cleanly
         const text = String(plotNo);
-        ctx.font = '700 58px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+        const fontSize = text.length >= 3 ? 64 : 74;
+        ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif`;
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const dotR = 14;
-        const gap = 16;
-        const tw = ctx.measureText(text).width;
-        const startX = (256 - (dotR * 2 + gap + tw)) / 2;
-
-        // Crisp status dot
-        ctx.beginPath();
-        ctx.arc(startX + dotR, 64, dotR, 0, Math.PI * 2);
-        ctx.fillStyle = hexColor || '#22c55e';
-        ctx.fill();
-
-        // Crisp high-contrast plot numeral
-        ctx.fillStyle = '#ffffff';
-        ctx.textAlign = 'left';
-        ctx.fillText(text, startX + dotR * 2 + gap, 66);
+        ctx.fillText(text, 128, 65);
 
         const texture = new THREE.CanvasTexture(canvas);
         texture.generateMipmaps = true;
@@ -299,7 +300,7 @@
             depthWrite: false
         });
         const sprite = new THREE.Sprite(material);
-        sprite.scale.set(1.5, 0.66, 1);
+        sprite.scale.set(1.6, 0.8, 1);
         sprite.renderOrder = 999;
         sprite.userData = { plotNo };
         return sprite;
@@ -308,24 +309,28 @@
     function scalePlotLabel(label) {
         if (!camera || !renderer) return;
         label.getWorldPosition(_labelWorld);
-        // Always keep visible plot pills crisp at full opacity (never blurry semi-transparent fades).
+        // Always keep visible plot pills crisp at full opacity with clear readable sizing.
         _labelView.copy(_labelWorld).applyMatrix4(camera.matrixWorldInverse);
         const depth = Math.max(.1, -_labelView.z);
         const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
             / Math.max(renderer.domElement.clientHeight, 1);
-        const projectedWidth = 1.9 * calibration.scale / worldPerPixel;
+        const projectedWidth = 2.2 * calibration.scale / worldPerPixel;
         const selected = selectedPlotNo!=null && String(selectedPlotNo) === String(label.userData.plotNo);
-        const showLabel = selected || projectedWidth >= 6.0;
+        const showLabel = simMode !== 'walk' && (selected || projectedWidth >= 6.5);
         label.material.userData.zoomVisible = showLabel;
         const filterAlpha = label.material.userData.filterOpacityTarget ?? 1;
         label.material.opacity = filterAlpha;
-        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 24 : 17, selected ? 44 : 36);
+        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 28 : 20, selected ? 50 : 42);
         const size = pixels * worldPerPixel;
-        label.scale.set(size * 1.15 / Math.max(calibration.scale * calibration.width, .01),
-            size * 0.575 / Math.max(calibration.scale, .01), 1);
+        label.scale.set(size * 1.25 / Math.max(calibration.scale * calibration.width, .01),
+            size * 0.625 / Math.max(calibration.scale, .01), 1);
     }
     function updatePlotLabels() {
         Object.values(plotButtons).forEach(label => {
+            if (simMode === 'walk') {
+                label.visible = false;
+                return;
+            }
             scalePlotLabel(label);
             label.visible = !isLayoutOnly && label.parent.visible && (label.material.userData.zoomVisible !== false);
         });
@@ -3088,6 +3093,7 @@
         simPitch = -0.05;
         simMode = 'walk';
         camera.rotation.order = 'YXZ';
+        updatePlotLabels();
         refreshSimulatorHud();
         try { Promise.resolve(renderer?.domElement?.requestPointerLock?.()).catch(() => {}); } catch (_) {}
     }
@@ -3108,6 +3114,7 @@
             }
             controls.update();
         }
+        updatePlotLabels();
         refreshSimulatorHud();
     }
 
