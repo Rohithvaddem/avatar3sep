@@ -1486,17 +1486,19 @@ function exportPriceQuote(plotNo, customTerms) {
                 <table class="q-table">
                     <thead>
                         <tr>
-                            <th style="width: 30%;" contenteditable="true">Project Name</th>
-                            <th style="width: 15%; text-align: center;" contenteditable="true">Plot No.</th>
+                            <th style="width: 24%;" contenteditable="true">Project Name</th>
+                            <th style="width: 11%; text-align: center;" contenteditable="true">Plot No.</th>
+                            <th style="width: 14%; text-align: center;" contenteditable="true">Total sq.yds</th>
                             <th style="width: 15%; text-align: center;" contenteditable="true">Facing</th>
-                            <th style="width: 20%; text-align: right;" contenteditable="true">Per sq.yd.</th>
-                            <th style="width: 20%; text-align: right;" contenteditable="true">Total Price</th>
+                            <th style="width: 18%; text-align: right;" contenteditable="true">Per sq.yd.</th>
+                            <th style="width: 18%; text-align: right;" contenteditable="true">Total Price</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
                             <td style="font-weight: 800;" contenteditable="true">${escapeDocumentText(projectMeta.title)}</td>
                             <td style="font-weight: 700; text-align: center;" contenteditable="true">${item.plot_no}</td>
+                            <td style="font-weight: 700; text-align: center;" id="lblTopPlotArea" contenteditable="true">${plotAreaYds}</td>
                             <td style="font-weight: 700; text-align: center; text-transform: uppercase;" contenteditable="true">${escapeDocumentText(facingStr)}</td>
                             <td style="text-align: right;" id="lblPerSqYd" contenteditable="true">${fmt(defaultBaseRate)}</td>
                             <td class="bg-yellow-highlight" style="text-align: right; font-weight: 700;" id="lblOriginalTotalCost" contenteditable="true">${fmt(Math.round(plotAreaYds * defaultBaseRate))}</td>
@@ -1715,6 +1717,7 @@ function exportPriceQuote(plotNo, customTerms) {
                     function updateCalculations(event) {
                         const active = event?.target || null;
                         const areaEl = document.getElementById('lblPlotArea');
+                        const topAreaEl = document.getElementById('lblTopPlotArea');
                         const perSqYdEl = document.getElementById('lblPerSqYd');
                         const originalTotalCostEl = document.getElementById('lblOriginalTotalCost');
                         const closingPriceEl = document.getElementById('lblClosingPrice');
@@ -1728,7 +1731,13 @@ function exportPriceQuote(plotNo, customTerms) {
                         const bankLoanRateEl = document.getElementById('lblBankLoanRate');
                         const corpusRateEl = document.getElementById('lblCorpusRate');
 
-                        const plotArea = parseNum(areaEl ? areaEl.innerText : '200');
+                        let plotArea = parseNum(areaEl ? areaEl.innerText : '200');
+                        if (active === topAreaEl && topAreaEl) {
+                            plotArea = parseNum(topAreaEl.innerText);
+                            if (areaEl) areaEl.innerText = String(plotArea);
+                        } else if (active === areaEl && topAreaEl) {
+                            topAreaEl.innerText = String(plotArea);
+                        }
                         let basePerSqYdRate = parseNum(perSqYdEl ? perSqYdEl.innerText : '15499');
 
                         // If user edits Original Total Price directly, update Per Sq.Yd Rate
@@ -1922,13 +1931,13 @@ function exportPriceQuote(plotNo, customTerms) {
                 }
 
                 // Registration listeners for initial elements
-                ['lblPlotArea', 'lblClosingPrice', 'lblPerSqYd', 'lblOriginalTotalCost', 'lblDiscount', 'lblBankRate', 'lblCashRate', 'lblEastRate', 'lblCornerRate', 'lblMortgageRate', 'lblBankLoanRate', 'lblCorpusRate'].forEach(id => {
+                ['lblPlotArea', 'lblTopPlotArea', 'lblClosingPrice', 'lblPerSqYd', 'lblOriginalTotalCost', 'lblDiscount', 'lblBankRate', 'lblCashRate', 'lblEastRate', 'lblCornerRate', 'lblMortgageRate', 'lblBankLoanRate', 'lblCorpusRate'].forEach(id => {
                     const el = document.getElementById(id);
                     if (el) {
                         el.addEventListener('input', updateCalculations);
                         el.addEventListener('blur', function() {
                             const val = parseNum(el.innerText);
-                            if (val > 0) el.innerText = id === 'lblPlotArea' ? String(val) : fmt(val);
+                            if (val > 0) el.innerText = (id === 'lblPlotArea' || id === 'lblTopPlotArea') ? String(val) : fmt(val);
                             updateCalculations();
                         });
                     }
