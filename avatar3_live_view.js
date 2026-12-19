@@ -381,6 +381,7 @@
         setupDownloadedRoads();
         setupParkLawns();
         setupDownloadedLandscaping();
+        setupEntranceArch();
         setupWalkSimulator();
 
         // 11. Highlight Beacon
@@ -895,6 +896,445 @@
         // Park-4 NW Pocket Playground
         addSwingSet(-83.4, -52.5, 0.55, 0.80);
         addSeesaw(-80.2, -44.8, 0.55, 0.82);
+    }
+
+    /**
+     * Build the standalone Avatar 3 Entrance Arch (pure architectural model: no roads/trees).
+     * Matches the sweeping asymmetrical white ribbon, wood-slatted soffit, warm recessed LEDs,
+     * sandstone guard cabin with corner glass window, orange boom barriers, ASPIREALTY
+     * rooftop lettering, and official AVATAR 3 logo on the cabin facade.
+     */
+    function createEntranceArchTextures() {
+        // 1. Warm teak wood-slat soffit texture
+        const woodCvs = document.createElement('canvas');
+        woodCvs.width = 512; woodCvs.height = 512;
+        const wctx = woodCvs.getContext('2d');
+        wctx.fillStyle = '#5f3b1e';
+        wctx.fillRect(0, 0, 512, 512);
+        const slatCount = 16;
+        const slatH = 512 / slatCount;
+        for (let i = 0; i < slatCount; i++) {
+            const y = i * slatH;
+            const shade = (i % 3 === 0) ? 10 : (i % 2 === 0 ? -6 : 2);
+            wctx.fillStyle = `rgb(${150 + shade}, ${99 + Math.round(shade * 0.7)}, ${56 + Math.round(shade * 0.4)})`;
+            wctx.fillRect(0, y + 3, 512, slatH - 6);
+            wctx.fillStyle = 'rgba(42,22,8,0.55)';
+            wctx.fillRect(0, y, 512, 3);
+            wctx.fillStyle = 'rgba(255,215,170,0.12)';
+            wctx.fillRect(0, y + 3, 512, 2);
+            // Subtle longitudinal wood grain lines
+            for (let g = 0; g < 4; g++) {
+                wctx.fillStyle = `rgba(70,38,14,${0.10 + (g % 2) * 0.06})`;
+                wctx.fillRect(0, y + 6 + g * 6, 512, 1.5);
+            }
+        }
+        const woodTex = new THREE.CanvasTexture(woodCvs);
+        woodTex.wrapS = THREE.RepeatWrapping;
+        woodTex.wrapT = THREE.RepeatWrapping;
+        woodTex.repeat.set(3, 1);
+        if (THREE.sRGBEncoding) woodTex.encoding = THREE.sRGBEncoding;
+
+        // 2. Warm beige travertine sandstone cabin texture with subtle top cove glow
+        const stoneCvs = document.createElement('canvas');
+        stoneCvs.width = 512; stoneCvs.height = 512;
+        const sctx = stoneCvs.getContext('2d');
+        const grad = sctx.createLinearGradient(0, 0, 0, 512);
+        grad.addColorStop(0, '#f3dfbe');
+        grad.addColorStop(0.25, '#e2c7a0');
+        grad.addColorStop(1, '#cfa97b');
+        sctx.fillStyle = grad;
+        sctx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 64) {
+            sctx.fillStyle = 'rgba(130, 96, 58, 0.10)';
+            sctx.fillRect(0, y, 512, 2);
+        }
+        for (let i = 0; i < 65; i++) {
+            const ry = (i * 41) % 512;
+            const rx = (i * 89) % 512;
+            const rw = 40 + (i * 23) % 140;
+            sctx.fillStyle = (i % 2 === 0) ? 'rgba(255,244,225,0.12)' : 'rgba(138,100,60,0.08)';
+            sctx.fillRect(rx, ry, rw, 3);
+        }
+        const stoneTex = new THREE.CanvasTexture(stoneCvs);
+        if (THREE.sRGBEncoding) stoneTex.encoding = THREE.sRGBEncoding;
+
+        // 3. ASPIREALTY rooftop signage texture (crisp transparent PNG-style canvas)
+        const brandCvs = document.createElement('canvas');
+        brandCvs.width = 1024; brandCvs.height = 192;
+        const bctx = brandCvs.getContext('2d');
+        bctx.clearRect(0, 0, 1024, 192);
+        bctx.font = 'bold 138px Georgia, "Times New Roman", serif';
+        bctx.textBaseline = 'middle';
+        bctx.textAlign = 'left';
+        const parts = [
+            { text: 'ASPI', color: '#0c2c6e' },
+            { text: 'RE', color: '#1b8fd6' },
+            { text: 'ALTY', color: '#0c2c6e' }
+        ];
+        const totalW = parts.reduce((sum, p) => sum + bctx.measureText(p.text).width, 0);
+        let cx = (1024 - totalW) / 2;
+        parts.forEach(p => {
+            // Subtle crisp light halo/edge so navy reads sharply from every angle
+            bctx.lineWidth = 4;
+            bctx.strokeStyle = 'rgba(255,255,255,0.65)';
+            bctx.strokeText(p.text, cx, 100);
+            bctx.fillStyle = p.color;
+            bctx.fillText(p.text, cx, 100);
+            cx += bctx.measureText(p.text).width;
+        });
+        const brandTex = new THREE.CanvasTexture(brandCvs);
+        if (THREE.sRGBEncoding) brandTex.encoding = THREE.sRGBEncoding;
+
+        // 4. Red/white striped boom barrier arm texture
+        const boomCvs = document.createElement('canvas');
+        boomCvs.width = 256; boomCvs.height = 32;
+        const kctx = boomCvs.getContext('2d');
+        kctx.fillStyle = '#f8fafc';
+        kctx.fillRect(0, 0, 256, 32);
+        kctx.fillStyle = '#dc2626';
+        for (let x = -32; x < 288; x += 32) {
+            kctx.beginPath();
+            kctx.moveTo(x, 32);
+            kctx.lineTo(x + 14, 32);
+            kctx.lineTo(x + 26, 0);
+            kctx.lineTo(x + 12, 0);
+            kctx.closePath();
+            kctx.fill();
+        }
+        const boomTex = new THREE.CanvasTexture(boomCvs);
+        if (THREE.sRGBEncoding) boomTex.encoding = THREE.sRGBEncoding;
+
+        return { woodTex, stoneTex, brandTex, boomTex };
+    }
+
+    function createRibbonGeometry(points2D, thickness, depth, bevel = 0.04) {
+        const shape = new THREE.Shape();
+        const outer = points2D.outer;
+        const inner = points2D.inner;
+        shape.moveTo(outer[0][0], outer[0][1]);
+        for (let i = 1; i < outer.length; i++) shape.lineTo(outer[i][0], outer[i][1]);
+        for (let i = inner.length - 1; i >= 0; i--) shape.lineTo(inner[i][0], inner[i][1]);
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, {
+            depth,
+            bevelEnabled: bevel > 0,
+            bevelThickness: bevel,
+            bevelSize: bevel,
+            bevelSegments: 2,
+            curveSegments: 20
+        });
+        geo.translate(0, 0, -depth / 2);
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    function setupEntranceArch() {
+        if (!layoutWorldGroup) return;
+        const existing = layoutWorldGroup.getObjectByName('Avatar3EntranceArch');
+        if (existing) layoutWorldGroup.remove(existing);
+
+        const arch = new THREE.Group();
+        arch.name = 'Avatar3EntranceArch';
+
+        const { woodTex, stoneTex, brandTex, boomTex } = createEntranceArchTextures();
+
+        const whiteMat = new THREE.MeshStandardMaterial({
+            color: 0xf4f4f1, roughness: 0.36, metalness: 0.04, fog: false
+        });
+        const darkTrimMat = new THREE.MeshStandardMaterial({
+            color: 0x4b2f18, roughness: 0.52, metalness: 0.08, fog: false
+        });
+        const woodMat = new THREE.MeshStandardMaterial({
+            map: woodTex, color: 0xffffff, roughness: 0.62, metalness: 0.04, fog: false
+        });
+        const stoneMat = new THREE.MeshStandardMaterial({
+            map: stoneTex, color: 0xffffff, roughness: 0.68, metalness: 0.03, fog: false
+        });
+        const bronzeMat = new THREE.MeshStandardMaterial({
+            color: 0x2c2017, roughness: 0.35, metalness: 0.55, fog: false
+        });
+        const glassMat = new THREE.MeshStandardMaterial({
+            color: 0x334155, roughness: 0.14, metalness: 0.55,
+            transparent: true, opacity: 0.22, fog: false
+        });
+        const interiorGlowMat = new THREE.MeshBasicMaterial({
+            color: 0xffe9be, fog: false
+        });
+        const ledMat = new THREE.MeshBasicMaterial({
+            color: 0xfff3cc, fog: false
+        });
+        const orangePedMat = new THREE.MeshStandardMaterial({
+            color: 0xd94f2b, roughness: 0.38, metalness: 0.18, fog: false
+        });
+        const steelMat = new THREE.MeshStandardMaterial({
+            color: 0xd1d5db, roughness: 0.25, metalness: 0.85, fog: false
+        });
+        const boomMat = new THREE.MeshStandardMaterial({
+            map: boomTex, roughness: 0.35, metalness: 0.20, fog: false
+        });
+
+        // Smooth spline profiles matching the asymmetrical sweeping reference arch
+        const outerCurve = new THREE.SplineCurve([
+            new THREE.Vector2(-4.55, 0.00),
+            new THREE.Vector2(-4.52, 2.35),
+            new THREE.Vector2(-3.82, 4.32),
+            new THREE.Vector2(-2.25, 5.15),
+            new THREE.Vector2(-0.10, 5.20),
+            new THREE.Vector2(1.85, 5.06),
+            new THREE.Vector2(3.65, 5.75),
+            new THREE.Vector2(5.15, 6.22),
+            new THREE.Vector2(6.35, 5.65),
+            new THREE.Vector2(6.95, 3.65),
+            new THREE.Vector2(6.98, 0.00)
+        ]);
+        const midTrimCurve = new THREE.SplineCurve([
+            new THREE.Vector2(-4.08, 0.00),
+            new THREE.Vector2(-4.05, 2.25),
+            new THREE.Vector2(-3.40, 3.98),
+            new THREE.Vector2(-2.05, 4.78),
+            new THREE.Vector2(-0.10, 4.86),
+            new THREE.Vector2(1.85, 4.74),
+            new THREE.Vector2(3.65, 5.42),
+            new THREE.Vector2(5.05, 5.84),
+            new THREE.Vector2(5.98, 5.30),
+            new THREE.Vector2(6.50, 3.55),
+            new THREE.Vector2(6.52, 0.00)
+        ]);
+        const innerCurve = new THREE.SplineCurve([
+            new THREE.Vector2(-3.42, 0.00),
+            new THREE.Vector2(-3.40, 2.08),
+            new THREE.Vector2(-2.85, 3.65),
+            new THREE.Vector2(-1.75, 4.46),
+            new THREE.Vector2(-0.10, 4.56),
+            new THREE.Vector2(1.85, 4.44),
+            new THREE.Vector2(3.60, 5.06),
+            new THREE.Vector2(4.92, 5.44),
+            new THREE.Vector2(5.68, 4.95),
+            new THREE.Vector2(6.16, 3.45),
+            new THREE.Vector2(6.18, 0.00)
+        ]);
+
+        const outerPts = outerCurve.getPoints(48).map(v => [v.x, v.y]);
+        const midPts = midTrimCurve.getPoints(48).map(v => [v.x, v.y]);
+        const innerPts = innerCurve.getPoints(48).map(v => [v.x, v.y]);
+
+        const ARCH_DEPTH = 2.40;
+
+        // 1. Crisp white outer shell ribbon
+        const outerShellGeo = createRibbonGeometry({ outer: outerPts, inner: midPts }, 0.45, ARCH_DEPTH, 0.04);
+        const outerShell = new THREE.Mesh(outerShellGeo, whiteMat);
+        outerShell.name = 'ArchWhiteShell';
+        outerShell.castShadow = true;
+        outerShell.receiveShadow = true;
+        arch.add(outerShell);
+
+        // 2. Dark walnut recessed trim band between white ribbon and wood slats
+        const trimGeo = createRibbonGeometry({ outer: midPts, inner: innerPts }, 0.25, ARCH_DEPTH - 0.16, 0.02);
+        const trimMesh = new THREE.Mesh(trimGeo, darkTrimMat);
+        trimMesh.name = 'ArchWalnutTrim';
+        trimMesh.castShadow = false;
+        trimMesh.receiveShadow = true;
+        arch.add(trimMesh);
+
+        // 3. Wood-slatted curved inner soffit lining
+        const soffitGeo = new THREE.BufferGeometry();
+        const sPos = [];
+        const sUv = [];
+        const sIdx = [];
+        const halfD = (ARCH_DEPTH - 0.24) / 2;
+        const innerVecs = innerCurve.getPoints(48);
+        let arcLen = 0;
+        for (let i = 0; i < innerVecs.length; i++) {
+            const p = innerVecs[i];
+            if (i > 0) arcLen += p.distanceTo(innerVecs[i - 1]);
+            sPos.push(p.x, p.y, -halfD, p.x, p.y, halfD);
+            const u = arcLen / 4.0;
+            sUv.push(u, 0, u, 1);
+            if (i < innerVecs.length - 1) {
+                const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3;
+                sIdx.push(a, c, b, b, c, d);
+            }
+        }
+        soffitGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+        soffitGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
+        soffitGeo.setIndex(sIdx);
+        soffitGeo.computeVertexNormals();
+        const woodSoffit = new THREE.Mesh(soffitGeo, woodMat.clone());
+        woodSoffit.material.side = THREE.DoubleSide;
+        woodSoffit.name = 'ArchWoodSoffit';
+        arch.add(woodSoffit);
+
+        // 4. Six recessed warm LED downlights on the wood soffit (3 pairs over road)
+        const ledXs = [-1.55, 0.15, 1.85];
+        const ledGeo = new THREE.CircleGeometry(0.11, 14);
+        ledXs.forEach(lx => {
+            const t = (lx - (-3.42)) / (6.18 - (-3.42));
+            const pt = innerCurve.getPoint(Math.min(0.68, Math.max(0.24, t + 0.08)));
+            [-0.56, 0.56].forEach(lz => {
+                const led = new THREE.Mesh(ledGeo, ledMat);
+                led.rotation.x = Math.PI / 2;
+                led.position.set(lx, pt.y - 0.04, lz);
+                arch.add(led);
+            });
+        });
+
+        // 5. Right-side Sandstone Security / Guard Cabin tucked cleanly under the arch crest
+        const cabinGroup = new THREE.Group();
+        cabinGroup.name = 'ArchGuardCabin';
+        const cabX = 4.66;
+        const cabW = 3.00;
+        const cabD = 2.08;
+        const cabH = 5.12;
+
+        // Solid sandstone main block (matches the soffit interior)
+        const cabBody = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, cabD), stoneMat);
+        cabBody.position.set(cabX, cabH / 2, 0);
+        cabBody.castShadow = true;
+        cabBody.receiveShadow = true;
+        cabinGroup.add(cabBody);
+
+        // Upper warm cove accent bar beneath arch curve over cabin front & back
+        const coveGeo = new THREE.BoxGeometry(cabW - 0.25, 0.07, 0.08);
+        [-cabD / 2 - 0.02, cabD / 2 + 0.02].forEach(cz => {
+            const cove = new THREE.Mesh(coveGeo, ledMat);
+            cove.position.set(cabX, cabH - 0.12, cz);
+            cabinGroup.add(cove);
+        });
+
+        // Wrap-around dark-bronze framed corner guard window (y = 1.05..2.50)
+        const winY = 1.78, winH = 1.42;
+        const backGlow = new THREE.Mesh(new THREE.BoxGeometry(cabW - 0.16, winH - 0.10, cabD + 0.005), interiorGlowMat);
+        backGlow.position.set(cabX, winY, 0);
+        cabinGroup.add(backGlow);
+
+        const desk = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.09, 0.18), darkTrimMat);
+        desk.position.set(cabX - 0.10, winY - 0.42, cabD / 2 + 0.02);
+        cabinGroup.add(desk);
+        const deskBack = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.09, 0.18), darkTrimMat);
+        deskBack.position.set(cabX - 0.10, winY - 0.42, -cabD / 2 - 0.02);
+        cabinGroup.add(deskBack);
+
+        // Dark bronze window frames & mullions (front, road-facing left, and back)
+        const winGlassFront = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.28, winH - 0.14), glassMat);
+        winGlassFront.position.set(cabX, winY, cabD / 2 + 0.015);
+        cabinGroup.add(winGlassFront);
+
+        const winGlassBack = new THREE.Mesh(new THREE.PlaneGeometry(cabW - 0.28, winH - 0.14), glassMat);
+        winGlassBack.rotation.y = Math.PI;
+        winGlassBack.position.set(cabX, winY, -cabD / 2 - 0.015);
+        cabinGroup.add(winGlassBack);
+
+        const winGlassSide = new THREE.Mesh(new THREE.PlaneGeometry(cabD - 0.22, winH - 0.14), glassMat);
+        winGlassSide.rotation.y = -Math.PI / 2;
+        winGlassSide.position.set(cabX - cabW / 2 - 0.015, winY, 0);
+        cabinGroup.add(winGlassSide);
+
+        const addFrameBar = (w, h, d, x, y, z) => {
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bronzeMat);
+            bar.position.set(x, y, z);
+            cabinGroup.add(bar);
+        };
+        // Top & bottom window sill frames (front & back)
+        [cabD / 2 + 0.025, -cabD / 2 - 0.025].forEach(fz => {
+            addFrameBar(cabW - 0.18, 0.10, 0.09, cabX, winY + winH / 2, fz);
+            addFrameBar(cabW - 0.18, 0.10, 0.09, cabX, winY - winH / 2, fz);
+            addFrameBar(0.09, winH, 0.09, cabX - cabW / 2 + 0.10, winY, fz);
+            addFrameBar(0.09, winH, 0.09, cabX + cabW / 2 - 0.10, winY, fz);
+            addFrameBar(0.06, winH, 0.06, cabX + 0.05, winY, fz);
+        });
+        // Small wall sconce light on right exterior side of cabin
+        addFrameBar(0.14, 0.30, 0.12, cabX + cabW / 2 - 0.36, 1.80, cabD / 2 + 0.05);
+        arch.add(cabinGroup);
+
+        // 6. Dual Orange Boom Barrier Pedestals + Red/White Striped Arms
+        const addBoomBarrier = (px, dir) => {
+            const bGrp = new THREE.Group();
+            bGrp.position.set(px, 0, 0.62);
+
+            const ped = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.96, 0.32), orangePedMat);
+            ped.position.y = 0.48;
+            ped.castShadow = true;
+            ped.receiveShadow = true;
+            bGrp.add(ped);
+
+            const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.14, 16), steelMat);
+            hub.rotation.x = Math.PI / 2;
+            hub.position.set(0, 0.78, 0.14);
+            bGrp.add(hub);
+
+            // Slightly raised (14°) so roaming Fortuner passes cleanly underneath
+            const armPivot = new THREE.Group();
+            armPivot.position.set(0, 0.78, 0.16);
+            armPivot.rotation.z = dir * 0.24;
+            const armLen = 2.65;
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.09, 0.06), boomMat);
+            arm.position.set(dir * (armLen / 2 - 0.08), 0, 0);
+            arm.castShadow = true;
+            armPivot.add(arm);
+            bGrp.add(armPivot);
+            arch.add(bGrp);
+        };
+        addBoomBarrier(-3.08, 1);
+        addBoomBarrier(2.96, -1);
+
+        // 7. ASPIREALTY Rooftop Signage (FrontSide only per face so text never mirrors/ghosts!)
+        const brandGroup = new THREE.Group();
+        brandGroup.name = 'ArchAspirealtySign';
+        const signW = 4.90, signH = 0.90;
+        const signMat = new THREE.MeshBasicMaterial({
+            map: brandTex, transparent: true, alphaTest: 0.12, side: THREE.FrontSide, fog: false
+        });
+        const signFront = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
+        signFront.position.set(-0.22, 5.66, 0.58);
+        brandGroup.add(signFront);
+        const signBack = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
+        signBack.rotation.y = Math.PI;
+        signBack.position.set(-0.22, 5.66, -0.58);
+        brandGroup.add(signBack);
+        // Clean vertical standoffs connecting lettering solidly onto the white arch ribbon
+        [-1.95, -0.75, 0.45, 1.55].forEach(sx => {
+            [0.54, -0.54].forEach(sz => {
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 0.06), bronzeMat);
+                post.position.set(sx, 5.20, sz);
+                brandGroup.add(post);
+            });
+        });
+        arch.add(brandGroup);
+
+        // 8. Official AVATAR 3 Logo mounted perfectly on the upper front & back guard cabin facade
+        const logoLoader = new THREE.TextureLoader();
+        logoLoader.load('assets/avatar3-schematic-logo.png', tex => {
+            tex.anisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
+            if (THREE.sRGBEncoding) tex.encoding = THREE.sRGBEncoding;
+            const logoMat = new THREE.MeshBasicMaterial({
+                map: tex, transparent: true, alphaTest: 0.04, side: THREE.FrontSide, fog: false
+            });
+            const logoW = 1.98, logoH = 1.92;
+            const logoFront = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), logoMat);
+            logoFront.position.set(cabX, 3.68, cabD / 2 + 0.04);
+            logoFront.name = 'ArchAvatar3LogoFront';
+            cabinGroup.add(logoFront);
+
+            const logoBack = new THREE.Mesh(new THREE.PlaneGeometry(logoW, logoH), logoMat);
+            logoBack.rotation.y = Math.PI;
+            logoBack.position.set(cabX, 3.68, -cabD / 2 - 0.04);
+            logoBack.name = 'ArchAvatar3LogoBack';
+            cabinGroup.add(logoBack);
+        });
+
+        // Position arch cleanly across the Diagonal East Entrance Avenue
+        const diagX = 89.2;
+        const diagZ = 18.01 - 0.5148 * (diagX - 44.0);
+        const diagYaw = Math.atan2(24.71, 48.0);
+        const ux = Math.cos(diagYaw), uz = -Math.sin(diagYaw);
+        arch.position.set(diagX, 0.05, diagZ);
+        arch.rotation.y = Math.atan2(ux, uz);
+        // Cancel non-uniform layout calibration so arch proportions stay true
+        const sxInv = 1 / Math.max(calibration.width, 0.01);
+        const szInv = 1 / Math.max(calibration.depth, 0.01);
+        arch.scale.set(1.06 * sxInv, 1.06, 1.06 * szInv);
+        layoutWorldGroup.add(arch);
+        if (renderer) renderer.shadowMap.needsUpdate = true;
     }
 
     function setupDownloadedLandscaping() {
