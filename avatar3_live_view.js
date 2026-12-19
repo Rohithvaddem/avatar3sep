@@ -305,14 +305,19 @@
     function scalePlotLabel(label) {
         if (!camera || !renderer) return;
         label.getWorldPosition(_labelWorld);
-        // Ultra-minimal at overview; clean subtle pin at close-up so houses & pools breathe.
+        // Ultra-minimal at overview; clean subtle pin at close-up; smoothly fade out when zoomed way
+        // out so 206 pills never blanket the colorful houses & compound walls.
         _labelView.copy(_labelWorld).applyMatrix4(camera.matrixWorldInverse);
         const depth = Math.max(.1, -_labelView.z);
         const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
             / Math.max(renderer.domElement.clientHeight, 1);
         const projectedWidth = 1.9 * calibration.scale / worldPerPixel;
         const selected = selectedPlotNo!=null && String(selectedPlotNo) === String(label.userData.plotNo);
-        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 20 : 12, selected ? 44 : 34);
+        const fade = selected ? 1 : THREE.MathUtils.clamp((projectedWidth - 4.5) / 4.0, 0, 1);
+        label.material.userData.zoomOpacity = fade;
+        const filterAlpha = label.material.userData.filterOpacityTarget ?? 1;
+        label.material.opacity = filterAlpha * fade;
+        const pixels = THREE.MathUtils.clamp(projectedWidth, selected ? 20 : 11, selected ? 44 : 34);
         const size = pixels * worldPerPixel;
         label.scale.set(size * 1.15 / Math.max(calibration.scale * calibration.width, .01),
             size * 0.50 / Math.max(calibration.scale, .01), 1);
@@ -320,7 +325,8 @@
     function updatePlotLabels() {
         Object.values(plotButtons).forEach(label => {
             scalePlotLabel(label);
-            label.visible = !isLayoutOnly && label.parent.visible;
+            const zoomFade = label.material.userData.zoomOpacity ?? 1;
+            label.visible = !isLayoutOnly && label.parent.visible && zoomFade > 0.05;
         });
     }
 
@@ -439,11 +445,13 @@
         lights.sun.shadow.mapSize.height = shadowSize;
         lights.sun.shadow.camera.near = 10;
         lights.sun.shadow.camera.far = 700;
-        const d = 320;
+        const d = 380;
         lights.sun.shadow.camera.left = -d;
         lights.sun.shadow.camera.right = d;
         lights.sun.shadow.camera.top = d;
         lights.sun.shadow.camera.bottom = -d;
+        lights.sun.target.position.set(calibration.east, 0, -calibration.north);
+        scene.add(lights.sun.target);
         lights.sun.shadow.bias = -0.0004;
         scene.add(lights.sun);
 
@@ -663,19 +671,26 @@
         wallGroup.name = 'PlotCompoundWalls';
         layoutWorldGroup.add(wallGroup);
 
-        const wallH = 0.56;
-        const wallThick = 0.14;
-        const capH = 0.08;
-        const capThick = 0.21;
-        const pillarW = 0.25;
-        const pillarH = 0.68;
-        const pillarCapW = 0.30;
+        const wallH = 0.58;
+        const wallThick = 0.16;
+        const capH = 0.10;
+        const capThick = 0.24;
+        const pillarW = 0.28;
+        const pillarH = 0.72;
+        const pillarCapW = 0.34;
 
+        // Convert sRGB hex -> linear so walls never blow out to pure white under day sun + ambient
+        const wallColor = new THREE.Color(0xb8ad9b);
+        const capColor = new THREE.Color(0x283240);
+        if (THREE.sRGBEncoding && wallColor.convertSRGBToLinear) {
+            wallColor.convertSRGBToLinear();
+            capColor.convertSRGBToLinear();
+        }
         const plasterMat = new THREE.MeshStandardMaterial({
-            color: 0xe8e2d5, roughness: 0.78, metalness: 0.02, fog: false
+            color: wallColor, roughness: 0.94, metalness: 0.0, fog: false
         });
         const copingMat = new THREE.MeshStandardMaterial({
-            color: 0x475569, roughness: 0.60, metalness: 0.08, fog: false
+            color: capColor, roughness: 0.90, metalness: 0.0, fog: false
         });
 
         const wallGeo = new THREE.BoxGeometry(1, wallH, wallThick);
@@ -2249,6 +2264,29 @@
 
     function polishHouseTemplate(template, isFar = false, applyVertexOffsets = false) {
         if (!template) return;
+        const farVillaPalette = {
+            '03_-_Default': 0x8f5b30,
+            '04_-_Default': 0x764320,
+            '21_-_Default': 0x764320,
+            '02_-_Default': 0x999083,
+            '05_-_Default': 0x8a8175,
+            '12_-_Car_Paint': 0xb39a7a,
+            '24_-_Default': 0x908474,
+            '16_-_Matte_Plastic': 0x736b61,
+            '15_-_Glossy_Plastic': 0x7a746c,
+            '18_-_Rubber': 0x62666c,
+            '22_-_Default': 0x6d6154,
+            '01_-_Default': 0x4a4f56,
+            '13_-_Brushed_Metal_2': 0x2e343d,
+            'Wall_Paint': 0x2e343d,
+            '14_-_Polished_Aluminum': 0x2b3038,
+            'Metal': 0x454b54,
+            '17_-_Old_Copper_1': 0x4d4c4e,
+            'Ceramic': 0x7d6e5f,
+            'Solid_Glass': 0x283e54,
+            '19_-_Glass_Thin_wall': 0x283e54,
+            '11_-_Default': 0x3f752e
+        };
         template.traverse(object => {
             if (!object.isMesh) return;
             const mat = object.material;
@@ -2265,10 +2303,12 @@
             }
 
             mat.fog = false;
-            mat.flatShading = Boolean(isFar);
+            // Smooth shading on ALL LODs prevents grazing-angle flat facets from flashing white when zoomed out.
+            mat.flatShading = false;
             if (isWater) {
-                mat.color.setRGB(0.10, 0.62, 0.78);
-                mat.roughness = 0.18;
+                mat.color.setHex(0x109cc4);
+                if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
+                mat.roughness = 0.22;
                 mat.metalness = 0.05;
                 mat.transparent = true;
                 mat.opacity = 0.94;
@@ -2278,13 +2318,29 @@
                 mat.polygonOffsetFactor = -2;
                 mat.polygonOffsetUnits = -4;
             } else if (isPoolLiner || isLawnPatch) {
+                if (isFar && farVillaPalette[matName]) {
+                    mat.color.setHex(farVillaPalette[matName]);
+                    if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
+                }
+                mat.roughness = 0.94;
+                mat.metalness = 0.0;
                 mat.side = isPoolLiner ? THREE.DoubleSide : THREE.FrontSide;
                 mat.polygonOffset = true;
                 mat.polygonOffsetFactor = -1;
                 mat.polygonOffsetUnits = -2;
             } else if (isGlass) {
+                if (isFar && farVillaPalette[matName]) {
+                    mat.color.setHex(farVillaPalette[matName]);
+                    if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
+                }
                 mat.side = THREE.DoubleSide;
             } else {
+                if (isFar && farVillaPalette[matName]) {
+                    mat.color.setHex(farVillaPalette[matName]);
+                    if (THREE.sRGBEncoding && mat.color.convertSRGBToLinear) mat.color.convertSRGBToLinear();
+                    mat.roughness = 0.94;
+                    mat.metalness = 0.0;
+                }
                 mat.side = THREE.FrontSide;
             }
             mat.needsUpdate = true;
@@ -3253,11 +3309,11 @@
         nearby.sort((a, b) => a.distance - b.distance);
 
         const hasFar = houseFarBatches.length > 0;
-        const medCap = isLowPowerDevice ? 14 : 36;
+        const medCap = isLowPowerDevice ? 18 : 42;
         const medSet = new Set();
         const farSet = new Set();
         nearby.forEach(({ item, distance }) => {
-            if (!hasFar || (distance < 360 && medSet.size < medCap)) {
+            if (!hasFar || (distance < 520 && medSet.size < medCap)) {
                 medSet.add(item.plotNo);
             } else {
                 farSet.add(item.plotNo);
